@@ -15,6 +15,13 @@
     <!-- Main Content -->
     <div class="content" id="content">
 
+        <!-- Shared Wishlist View -->
+        <div class="shared-wishlist" id="sharedWishlist" style="display: none;">
+            <div class="shared-wishlist-header">Shared Wishlist</div>
+            <div class="shared-wishlist-meta" id="sharedWishlistMeta"></div>
+            <div class="shared-wishlist-items" id="sharedWishlistItems"></div>
+        </div>
+
         <!-- Search -->
         <input type="text" placeholder="Search users..." class="search" id="searchInput">
 
@@ -41,6 +48,98 @@
 
         let users = [];
         let selectedUserId = null;
+
+        function decodeBase64Url(input) {
+            let str = input.replace(/-/g, "+").replace(/_/g, "/");
+            while (str.length % 4) {
+                str += "=";
+            }
+            try {
+                return atob(str);
+            } catch (e) {
+                return "";
+            }
+        }
+
+        function renderSharedWishlist(payload) {
+            const section = document.getElementById("sharedWishlist");
+            const meta = document.getElementById("sharedWishlistMeta");
+            const itemsEl = document.getElementById("sharedWishlistItems");
+            if (!payload || !Array.isArray(payload.items)) {
+                return;
+            }
+
+            const name = payload.from || "Someone";
+            const total = payload.total != null ? payload.total : "";
+            const createdAt = payload.createdAt ? new Date(payload.createdAt).toLocaleString() : "";
+
+            meta.textContent = `${name}'s wishlist${createdAt ? " • " + createdAt : ""}${total !== "" ? " • Total: ₸ " + total : ""}`;
+
+            itemsEl.innerHTML = "";
+            payload.items.forEach((item) => {
+                const row = document.createElement("div");
+                row.className = "shared-wishlist-item";
+
+                const img = document.createElement("img");
+                const rawImage = (item.imageUrl || "").toString();
+                const safeImage =
+                    rawImage.startsWith("http") || rawImage.startsWith("/")
+                        ? rawImage
+                        : "/static/images/splash.png";
+                img.src = safeImage;
+                img.alt = item.name || "Flower";
+                img.onerror = function () {
+                    img.src = "/static/images/splash.png";
+                };
+
+                const info = document.createElement("div");
+                info.className = "shared-wishlist-info";
+
+                const title = document.createElement("div");
+                title.className = "shared-wishlist-title";
+                title.textContent = item.name || "Flower";
+
+                const qty = item.quantity || 1;
+                const price = item.price != null ? `₸ ${item.price}` : "";
+                const florist = item.floristName ? item.floristName : "";
+
+                const metaRow = document.createElement("div");
+                metaRow.className = "shared-wishlist-meta-row";
+                metaRow.textContent =
+                    `Qty: ${qty}` +
+                    (price ? ` • ${price}` : "") +
+                    (florist ? ` • ${florist}` : "");
+
+                info.appendChild(title);
+                info.appendChild(metaRow);
+                row.appendChild(img);
+                row.appendChild(info);
+                itemsEl.appendChild(row);
+            });
+
+            section.style.display = "flex";
+
+            const search = document.getElementById("searchInput");
+            const usersContainer = document.getElementById("usersContainer");
+            const wishlistForm = document.querySelector(".wishlist");
+            if (search) search.style.display = "none";
+            if (usersContainer) usersContainer.style.display = "none";
+            if (wishlistForm) wishlistForm.style.display = "none";
+        }
+
+        function tryLoadSharedWishlist() {
+            const params = new URLSearchParams(window.location.search);
+            const encoded = params.get("items");
+            if (!encoded) return;
+            const decoded = decodeBase64Url(encoded);
+            if (!decoded) return;
+            try {
+                const payload = JSON.parse(decoded);
+                renderSharedWishlist(payload);
+            } catch (e) {
+                // ignore malformed payload
+            }
+        }
 
         function renderUsers(list) {
             const container = document.getElementById("usersContainer");
@@ -195,6 +294,7 @@
             }, 300);
         });
 
+        tryLoadSharedWishlist();
         loadUsers();
     </script>
 
