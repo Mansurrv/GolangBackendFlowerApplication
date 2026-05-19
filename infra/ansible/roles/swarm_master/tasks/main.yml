@@ -1,0 +1,22 @@
+---
+- name: Initialize swarm (idempotent)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if docker info --format '{{ "{{" }}.Swarm.LocalNodeState{{ "}}" }}' | grep -qE 'active|pending'; then
+      exit 0
+    fi
+    docker swarm init --advertise-addr {{ ansible_default_ipv4.address }}
+  args:
+    executable: /bin/bash
+  register: swarm_init
+  changed_when: "'Swarm initialized' in swarm_init.stdout"
+
+- name: Get worker join token
+  ansible.builtin.command: docker swarm join-token -q worker
+  register: worker_token
+  changed_when: false
+
+- name: Save join token as host fact
+  ansible.builtin.set_fact:
+    swarm_worker_join_token: "{{ worker_token.stdout }}"
+

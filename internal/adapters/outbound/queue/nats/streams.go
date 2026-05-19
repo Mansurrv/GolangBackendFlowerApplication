@@ -11,6 +11,25 @@ import (
 func EnsureStreams(ctx context.Context, js nats.JetStreamContext) error {
 	_, err := js.StreamInfo("FLOWERAPP_EVENTS")
 	if err == nil {
+		// Ensure subject wildcard matches nested subjects like "flowerapp.order.created".
+		if si, sErr := js.StreamInfo("FLOWERAPP_EVENTS", nats.Context(ctx)); sErr == nil && si != nil {
+			needsUpdate := true
+			for _, subj := range si.Config.Subjects {
+				if subj == "flowerapp.>" {
+					needsUpdate = false
+					break
+				}
+			}
+			if needsUpdate {
+				_, _ = js.UpdateStream(&nats.StreamConfig{
+					Name:      "FLOWERAPP_EVENTS",
+					Subjects:  []string{"flowerapp.>"},
+					Storage:   nats.FileStorage,
+					Retention: nats.LimitsPolicy,
+					MaxAge:    7 * 24 * time.Hour,
+				}, nats.Context(ctx))
+			}
+		}
 		return ensureDedupeBucket(ctx, js)
 	}
 	if err != nats.ErrStreamNotFound {
@@ -18,11 +37,11 @@ func EnsureStreams(ctx context.Context, js nats.JetStreamContext) error {
 	}
 
 	_, err = js.AddStream(&nats.StreamConfig{
-		Name:     "FLOWERAPP_EVENTS",
-		Subjects: []string{"flowerapp.*"},
-		Storage:  nats.FileStorage,
+		Name:      "FLOWERAPP_EVENTS",
+		Subjects:  []string{"flowerapp.>"},
+		Storage:   nats.FileStorage,
 		Retention: nats.LimitsPolicy,
-		MaxAge:   7 * 24 * time.Hour,
+		MaxAge:    7 * 24 * time.Hour,
 	})
 	if err != nil {
 		return err

@@ -131,3 +131,43 @@ Optional side-effect (disabled by default to preserve current behavior):
 Idempotency:
 - Dedupe KV bucket: `FLOWERAPP_DEDUP` (default TTL `24h`)
 - Key pattern: `order_created:<orderId>`
+
+## Microservices layout and quick start
+
+This workspace now contains multiple service entrypoints under `cmd/`:
+
+- `cmd/service-auth` — auth and user APIs (HTTP+gRPC)
+- `cmd/service-catalog` — flowers, categories, cities, promotions, favorites (HTTP+gRPC)
+- `cmd/service-order` — orders, order items, routes, notifications (HTTP+gRPC)
+- `cmd/gateway` — API Gateway (HTTP reverse-proxy for REST)
+
+Quick local start with Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+SMTP / Email support
+
+Optional SMTP support can be enabled by setting environment variables (used by workers when enabled):
+
+- `SMTP_HOST` – SMTP server host
+- `SMTP_PORT` – SMTP server port (default 587)
+- `SMTP_USER` – SMTP username
+- `SMTP_PASS` – SMTP password
+- `SMTP_FROM` – From address (defaults to SMTP_USER)
+- `SMTP_SKIP_TLS` – set to `true` to skip TLS (optional)
+- `ENABLE_ORDER_CREATED_EMAILS` – set to `true` to enable sending emails on `order.created` events
+- `ORDER_CREATED_EMAIL_RECIPIENT` – recipient email for order.created notifications
+
+By default email sending is disabled to preserve existing behavior.
+
+
+NATS_URL=nats://localhost:4222 go run ./cmd/nats-inspect
+
+Один раз экспортнуть:
+export NATS_URL=nats://localhost:4222
+go run ./cmd/nats-inspect
+
+Прямо внутри контейнера service-order (если захочешь):
+docker compose exec service-order sh -lc 'INSPECT_NATS=true /app/service-order' (но это перезапустит процесс, обычно не нужно)

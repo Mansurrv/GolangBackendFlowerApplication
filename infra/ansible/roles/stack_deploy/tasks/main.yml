@@ -1,0 +1,33 @@
+---
+- name: Ensure git is installed
+  ansible.builtin.yum:
+    name: git
+    state: present
+  when: ansible_facts.os_family == "RedHat"
+
+- name: Clone repo on master (example)
+  ansible.builtin.git:
+    repo: "{{ repo_url | default('REPLACE_WITH_YOUR_REPO_URL') }}"
+    dest: /opt/flowerapp
+    version: "{{ repo_ref | default('main') }}"
+    force: true
+
+- name: Build images on master
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd /opt/flowerapp
+    docker build -t flowerapp/service-auth:local -f cmd/service-auth/Dockerfile .
+    docker build -t flowerapp/service-catalog:local -f cmd/service-catalog/Dockerfile .
+    docker build -t flowerapp/service-order:local -f cmd/service-order/Dockerfile .
+    docker build -t flowerapp/gateway:local -f cmd/gateway/Dockerfile .
+  args:
+    executable: /bin/bash
+
+- name: Deploy stack
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd /opt/flowerapp
+    docker stack deploy -c infra/swarm/docker-compose.yml flowerapp
+  args:
+    executable: /bin/bash
+

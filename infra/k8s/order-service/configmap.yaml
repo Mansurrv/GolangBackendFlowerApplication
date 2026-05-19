@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-order-config
+data:
+  HTTP_PORT: "4043"
+  GRPC_PORT: "5063"
+  NODE_ENV: "production"
+
+  # Dependencies (adjust for your cluster DNS/services)
+  MONGO_URI: "mongodb://mongo:27017"
+  MONGO_DB_NAME: "flowerapp"
+  NATS_URL: "nats://nats:4222"
+
+  # NATS consumers / email demo flags
+  ENABLE_NATS_CONSUMERS: "true"
+  ENABLE_ORDER_CREATED_NOTIFICATIONS: "false"
+  ENABLE_ORDER_CREATED_EMAILS: "true"
+  ORDER_CREATED_EMAIL_RECIPIENT: "dev@example.com"
+  ORDER_CREATED_EMAIL_SUBJECT: "New order created"
+
+  # SMTP example (MailHog in-cluster)
+  SMTP_HOST: "mailhog"
+  SMTP_PORT: "1025"
+  SMTP_SKIP_TLS: "true"
+  SMTP_FROM: "orders@flowerapp.local"
+

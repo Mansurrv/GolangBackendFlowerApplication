@@ -1,0 +1,277 @@
+version: "3.9"
+
+networks:
+  flowerapp:
+    driver: overlay
+
+volumes:
+  swarm-mongo-data:
+  swarm-nats-data:
+  swarm-grafana-data:
+  swarm-prometheus-data:
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    networks: [flowerapp]
+    ports:
+      - "80:80"
+    configs:
+      - source: nginx_conf
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      - gateway
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 5
+        delay: 3s
+      update_config:
+        order: start-first
+        parallelism: 1
+
+  gateway:
+    image: flowerapp/gateway:local
+    networks: [flowerapp]
+    ports:
+      - "8080:8080"
+    environment:
+      - AUTH_SERVICE_URL=http://service-auth:4041
+      - CATALOG_SERVICE_URL=http://service-catalog:4042
+      - ORDER_SERVICE_URL=http://service-order:4043
+      - PORT=8080
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/readyz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+        delay: 3s
+
+  service-auth:
+    image: flowerapp/service-auth:local
+    networks: [flowerapp]
+    environment:
+      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_DB_NAME=flowerapp
+      - JWT_SECRET=changeme
+      - HTTP_PORT=4041
+      - GRPC_PORT=5061
+      - NODE_ENV=production
+    depends_on:
+      - mongo
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4041/readyz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+        delay: 3s
+
+  service-catalog:
+    image: flowerapp/service-catalog:local
+    networks: [flowerapp]
+    environment:
+      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_DB_NAME=flowerapp
+      - REDIS_URL=redis://redis:6379
+      - HTTP_PORT=4042
+      - GRPC_PORT=5062
+      - NODE_ENV=production
+    depends_on:
+      - mongo
+      - redis
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4042/readyz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+        delay: 3s
+
+  service-order:
+    image: flowerapp/service-order:local
+    networks: [flowerapp]
+    environment:
+      - NATS_URL=nats://nats:4222
+      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_DB_NAME=flowerapp
+      - ENABLE_NATS_CONSUMERS=true
+      - ENABLE_ORDER_CREATED_NOTIFICATIONS=false
+      - ENABLE_ORDER_CREATED_EMAILS=true
+      - ORDER_CREATED_EMAIL_RECIPIENT=dev@example.com
+      - ORDER_CREATED_EMAIL_SUBJECT=New order created
+      - SMTP_HOST=mailhog
+      - SMTP_PORT=1025
+      - SMTP_SKIP_TLS=true
+      - SMTP_FROM=orders@flowerapp.local
+      - HTTP_PORT=4043
+      - GRPC_PORT=5063
+      - NODE_ENV=production
+    depends_on:
+      - mongo
+      - nats
+      - mailhog
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4043/readyz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+        delay: 3s
+
+  mongo:
+    image: mongo:7
+    networks: [flowerapp]
+    volumes:
+      - swarm-mongo-data:/data/db
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 5
+
+  nats:
+    image: nats:2.10
+    command: -js
+    networks: [flowerapp]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - swarm-nats-data:/data/jetstream
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+
+  redis:
+    image: redis:7-alpine
+    networks: [flowerapp]
+    ports:
+      - "6379:6379"
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+
+  mailhog:
+    image: axllent/mailpit:v1.21.6
+    networks: [flowerapp]
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    networks: [flowerapp]
+    ports:
+      - "9090:9090"
+    configs:
+      - source: prometheus_yml
+        target: /etc/prometheus/prometheus.yml
+      - source: alert_rules
+        target: /etc/prometheus/alert.rules.yml
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    volumes:
+      - swarm-prometheus-data:/prometheus
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    networks: [flowerapp]
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/flowerapp-overview.json
+    volumes:
+      - swarm-grafana-data:/var/lib/grafana
+    configs:
+      - source: grafana_datasources
+        target: /etc/grafana/provisioning/datasources/datasources.yml
+      - source: grafana_dashboards
+        target: /etc/grafana/provisioning/dashboards/dashboards.yml
+      - source: grafana_overview_dashboard
+        target: /var/lib/grafana/dashboards/flowerapp-overview.json
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    networks: [flowerapp]
+    deploy:
+      mode: global
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.2
+    networks: [flowerapp]
+    deploy:
+      mode: global
+      restart_policy:
+        condition: on-failure
+        max_attempts: 10
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+
+configs:
+  nginx_conf:
+    file: nginx.conf
+  prometheus_yml:
+    file: ../observability/prometheus/prometheus.yml
+  alert_rules:
+    file: ../observability/prometheus/alert.rules.yml
+  grafana_datasources:
+    file: ../observability/grafana/provisioning/datasources/datasources.yml
+  grafana_dashboards:
+    file: ../observability/grafana/provisioning/dashboards/dashboards.yml
+  grafana_overview_dashboard:
+    file: ../observability/grafana/dashboards/flowerapp-overview.json

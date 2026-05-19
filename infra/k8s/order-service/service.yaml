@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: service-order
+  labels:
+    app: service-order
+spec:
+  type: ClusterIP
+  selector:
+    app: service-order
+  ports:
+    - name: http
+      port: 4043
+      targetPort: http
+    - name: grpc
+      port: 5063
+      targetPort: grpc
+

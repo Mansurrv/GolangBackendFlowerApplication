@@ -1,0 +1,113 @@
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      - 27017:27017
+    volumes:
+      - mongo-data:/data/db
+
+  nats:
+    image: nats:2.10
+    command: -js
+    ports:
+      - 4222:4222
+      - 8222:8222
+    volumes:
+      - nats-data:/data/jetstream
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - 6379:6379
+
+  service-auth:
+    build:
+      context: .
+      dockerfile: cmd/service-auth/Dockerfile
+    environment:
+      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_DB_NAME=flowerapp
+      - JWT_SECRET=changeme
+    depends_on:
+      - mongo
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4041/readyz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  service-catalog:
+    build:
+      context: .
+      dockerfile: cmd/service-catalog/Dockerfile
+    environment:
+      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_DB_NAME=flowerapp
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      - mongo
+      - redis
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4042/readyz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  service-order:
+    build:
+      context: .
+      dockerfile: cmd/service-order/Dockerfile
+    environment:
+      - NATS_URL=nats://nats:4222
+      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_DB_NAME=flowerapp
+      - ENABLE_NATS_CONSUMERS=true
+      - ENABLE_ORDER_CREATED_NOTIFICATIONS=false
+      - ENABLE_ORDER_CREATED_EMAILS=true
+      - ORDER_CREATED_EMAIL_RECIPIENT=dev@example.com
+      - ORDER_CREATED_EMAIL_SUBJECT=New order created
+      - SMTP_HOST=mailhog
+      - SMTP_PORT=1025
+      - SMTP_SKIP_TLS=true
+      - SMTP_FROM=orders@flowerapp.local
+    depends_on:
+      - mongo
+      - nats
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4043/readyz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    build:
+      context: .
+      dockerfile: cmd/gateway/Dockerfile
+    ports:
+      - 8080:8080
+    environment:
+      - AUTH_SERVICE_URL=http://service-auth:4041
+      - CATALOG_SERVICE_URL=http://service-catalog:4042
+      - ORDER_SERVICE_URL=http://service-order:4043
+    depends_on:
+      - service-auth
+      - service-catalog
+      - service-order
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/readyz >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mailhog:
+    image: mailhog/mailhog:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
+    driver: local
+  nats-data:
+    driver: local

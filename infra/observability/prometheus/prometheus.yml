@@ -1,0 +1,41 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alert.rules.yml
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Go services (assumes /metrics is exposed by the services)
+  - job_name: "gateway"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["gateway:8080"]
+
+  - job_name: "service-auth"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["service-auth:4041"]
+
+  - job_name: "service-catalog"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["service-catalog:4042"]
+
+  - job_name: "service-order"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["service-order:4043"]
+
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+

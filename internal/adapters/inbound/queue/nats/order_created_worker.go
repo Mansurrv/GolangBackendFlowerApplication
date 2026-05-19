@@ -4,30 +4,36 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
 
+	"FlowerApplication/internal/adapters/outbound/email"
 	"FlowerApplication/internal/usecase/notification"
 
 	"github.com/nats-io/nats.go"
 )
 
 type OrderCreatedWorkerConfig struct {
-	DurableName string
-	FetchBatch  int
-	FetchWait   time.Duration
+	DurableName        string
+	FetchBatch         int
+	FetchWait          time.Duration
 	EnableNotification bool
+	EnableEmail        bool
+	EmailRecipient     string
+	EmailSubject       string
 }
 
 type OrderCreatedWorker struct {
-	js       nats.JetStreamContext
-	kv       nats.KeyValue
-	notifyUC *notification.UseCase
-	cfg      OrderCreatedWorkerConfig
+	js          nats.JetStreamContext
+	kv          nats.KeyValue
+	notifyUC    *notification.UseCase
+	cfg         OrderCreatedWorkerConfig
+	emailSender email.Sender
 }
 
-func NewOrderCreatedWorker(js nats.JetStreamContext, notifyUC *notification.UseCase, cfg OrderCreatedWorkerConfig) (*OrderCreatedWorker, error) {
+func NewOrderCreatedWorker(js nats.JetStreamContext, notifyUC *notification.UseCase, cfg OrderCreatedWorkerConfig, emailSender email.Sender) (*OrderCreatedWorker, error) {
 	if js == nil {
 		return nil, errors.New("jetstream is nil")
 	}
@@ -44,7 +50,10 @@ func NewOrderCreatedWorker(js nats.JetStreamContext, notifyUC *notification.UseC
 	if cfg.FetchWait == 0 {
 		cfg.FetchWait = 2 * time.Second
 	}
-	return &OrderCreatedWorker{js: js, kv: kv, notifyUC: notifyUC, cfg: cfg}, nil
+	if cfg.EnableEmail && cfg.EmailSubject == "" {
+		cfg.EmailSubject = "New order created"
+	}
+	return &OrderCreatedWorker{js: js, kv: kv, notifyUC: notifyUC, cfg: cfg, emailSender: emailSender}, nil
 }
 
 func (w *OrderCreatedWorker) Run(ctx context.Context) error {
@@ -93,7 +102,8 @@ func (w *OrderCreatedWorker) Run(ctx context.Context) error {
 				continue
 			}
 
-			dedupeKey := "order_created:" + p.OrderID
+			// NATS KV keys are restricted; avoid characters like ':'.
+			dedupeKey := "order_created/" + p.OrderID
 			_, err := w.kv.Create(dedupeKey, []byte("1"))
 			if err != nil {
 				if errors.Is(err, nats.ErrKeyExists) {
@@ -112,8 +122,14 @@ func (w *OrderCreatedWorker) Run(ctx context.Context) error {
 				}
 			}
 
+			if w.cfg.EnableEmail && w.emailSender != nil && strings.TrimSpace(w.cfg.EmailRecipient) != "" {
+				body := fmt.Sprintf("Order created: %s\nUser: %s\nFlorist: %s", p.OrderID, p.UserID, p.FloristID)
+				if err := w.emailSender.Send(ctx, w.cfg.EmailRecipient, w.cfg.EmailSubject, body); err != nil {
+					log.Printf("nats worker: email send failed: %v", err)
+				}
+			}
+
 			_ = msg.Ack()
 		}
 	}
 }
-

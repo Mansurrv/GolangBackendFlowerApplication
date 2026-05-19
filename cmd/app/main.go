@@ -25,23 +25,24 @@ import (
 	grpcPromotion "FlowerApplication/internal/adapters/inbound/grpc/promotion"
 	grpcRoute "FlowerApplication/internal/adapters/inbound/grpc/route"
 	grpcUser "FlowerApplication/internal/adapters/inbound/grpc/user"
-	inNATS "FlowerApplication/internal/adapters/inbound/queue/nats"
 	httpServer "FlowerApplication/internal/adapters/inbound/http/server"
+	inNATS "FlowerApplication/internal/adapters/inbound/queue/nats"
 	outCache "FlowerApplication/internal/adapters/outbound/cache"
 	outRedis "FlowerApplication/internal/adapters/outbound/cache/redis"
 	outCrypto "FlowerApplication/internal/adapters/outbound/crypto"
+	outEmail "FlowerApplication/internal/adapters/outbound/email"
 	outMongo "FlowerApplication/internal/adapters/outbound/mongo"
 	outMongoMigrations "FlowerApplication/internal/adapters/outbound/mongo/migrations"
-	outTime "FlowerApplication/internal/adapters/outbound/time"
 	outNATS "FlowerApplication/internal/adapters/outbound/queue/nats"
-	"FlowerApplication/internal/usecase/events"
-	authUC "FlowerApplication/internal/usecase/auth"
+	outTime "FlowerApplication/internal/adapters/outbound/time"
 	adminUC "FlowerApplication/internal/usecase/admin"
+	authUC "FlowerApplication/internal/usecase/auth"
 	categoryUC "FlowerApplication/internal/usecase/category"
 	cityUC "FlowerApplication/internal/usecase/city"
+	"FlowerApplication/internal/usecase/events"
 	favoriteUC "FlowerApplication/internal/usecase/favorite"
-	flowerUC "FlowerApplication/internal/usecase/flower"
 	floristUC "FlowerApplication/internal/usecase/florist"
+	flowerUC "FlowerApplication/internal/usecase/flower"
 	notificationUC "FlowerApplication/internal/usecase/notification"
 	orderUC "FlowerApplication/internal/usecase/order"
 	orderItemUC "FlowerApplication/internal/usecase/orderitem"
@@ -275,6 +276,7 @@ func main() {
 	)
 
 	httpRouter := app.Router()
+	httpServer.AddReadinessRoutes(httpRouter, httpServer.ReadinessDeps{MongoClient: mongoClient, GRPCPort: grpcPort})
 	uiStatic := filepath.Join(root, "ui", "static")
 	uiIndex := filepath.Join(root, "ui", "html", "index.html")
 	httpRouter.Static("/static", uiStatic)
@@ -314,9 +316,16 @@ func main() {
 
 	if natsConn != nil && strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_NATS_CONSUMERS")), "true") {
 		enableNotif := strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_ORDER_CREATED_NOTIFICATIONS")), "true")
+		enableEmail := strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_ORDER_CREATED_EMAILS")), "true")
+		emailRecipient := strings.TrimSpace(os.Getenv("ORDER_CREATED_EMAIL_RECIPIENT"))
+		emailSubject := strings.TrimSpace(os.Getenv("ORDER_CREATED_EMAIL_SUBJECT"))
+		smtpSender, _ := outEmail.NewSMTPSenderFromEnv()
 		worker, wErr := inNATS.NewOrderCreatedWorker(natsConn.JS, notificationUseCase, inNATS.OrderCreatedWorkerConfig{
 			EnableNotification: enableNotif,
-		})
+			EnableEmail:        enableEmail,
+			EmailRecipient:     emailRecipient,
+			EmailSubject:       emailSubject,
+		}, smtpSender)
 		if wErr != nil {
 			log.Fatal(wErr)
 		}

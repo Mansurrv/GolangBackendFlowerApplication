@@ -1,0 +1,25 @@
+---
+- name: Install Docker on all nodes
+  hosts: all
+  become: true
+  roles:
+    - docker
+
+- name: Initialize Swarm on master
+  hosts: masters
+  become: true
+  roles:
+    - swarm_master
+
+- name: Join workers to swarm
+  hosts: workers
+  become: true
+  roles:
+    - swarm_worker
+
+- name: Deploy stack from master
+  hosts: masters
+  become: true
+  roles:
+    - stack_deploy
+

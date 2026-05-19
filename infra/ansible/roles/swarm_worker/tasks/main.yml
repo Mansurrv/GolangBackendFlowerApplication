@@ -1,0 +1,14 @@
+---
+- name: Join swarm as worker (idempotent)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    state="$(docker info --format '{{ "{{" }}.Swarm.LocalNodeState{{ "}}" }}' || true)"
+    if echo "$state" | grep -qi active; then
+      exit 0
+    fi
+    docker swarm join \
+      --token {{ hostvars[groups['masters'][0]].swarm_worker_join_token }} \
+      {{ hostvars[groups['masters'][0]].ansible_default_ipv4.address }}:2377
+  args:
+    executable: /bin/bash
+

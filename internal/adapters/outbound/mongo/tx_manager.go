@@ -38,11 +38,18 @@ func (m *TxManager) WithinTx(ctx context.Context, fn func(ctx context.Context) e
 
 		if err := fn(sc); err != nil {
 			_ = session.AbortTransaction(sc)
+			if isTxUnsupported(err) {
+				// Some standalone Mongo instances accept StartTransaction but reject subsequent ops.
+				return fn(ctx)
+			}
 			return err
 		}
 
 		if err := session.CommitTransaction(sc); err != nil {
 			_ = session.AbortTransaction(sc)
+			if isTxUnsupported(err) {
+				return fn(ctx)
+			}
 			return err
 		}
 		return nil

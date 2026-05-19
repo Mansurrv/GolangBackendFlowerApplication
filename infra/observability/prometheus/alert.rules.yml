@@ -1,0 +1,30 @@
+groups:
+  - name: flowerapp.slo
+    rules:
+      # Assumes standard Prometheus HTTP metrics exist (e.g., via promhttp).
+      # If your services expose different metric names, adjust accordingly.
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{code=~"5.."}[5m]))
+            /
+            sum(rate(http_requests_total[5m]))
+          ) > 0.01
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "High error rate (>1% 5xx) for 5m"
+          description: "5xx ratio is above 1% for 5 minutes."
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 0.2
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "High latency p95 (>200ms) for 5m"
+          description: "p95 HTTP latency above 200ms for 5 minutes."
+
