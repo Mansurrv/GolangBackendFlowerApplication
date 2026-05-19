@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"time"
 
-	"FlowerApplication/pkg/server/models"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
+	"FlowerApplication/internal/usecase/errs"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -44,13 +44,20 @@ func (a *App) handleCreateFavorite(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	result, err := a.Store.Favorites.InsertOne(ctx, favorite)
+	if a.FavoriteUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Favorite usecase not configured"})
+		return
+	}
+	out, err := a.FavoriteUC.Create(ctx, payload.UserID, payload.FlowerID)
 	if err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid userId"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-
-	if oid, ok := result.InsertedID.(primitive.ObjectID); ok {
+	if oid, err := primitive.ObjectIDFromHex(out.ID); err == nil {
 		favorite.ID = oid
 	}
 
@@ -58,8 +65,8 @@ func (a *App) handleCreateFavorite(c *gin.Context) {
 }
 
 func (a *App) handleFavoritesByUser(c *gin.Context) {
-	userID, err := primitive.ObjectIDFromHex(c.Param("userId"))
-	if err != nil {
+	userID := c.Param("userId")
+	if _, err := primitive.ObjectIDFromHex(userID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -67,53 +74,26 @@ func (a *App) handleFavoritesByUser(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	cursor, err := a.Store.Favorites.Find(ctx, bson.M{"userId": userID})
+	if a.FavoriteUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Favorite usecase not configured"})
+		return
+	}
+	out, err := a.FavoriteUC.ListByUser(ctx, userID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var favorites []models.Favorite
-	if err := cursor.All(ctx, &favorites); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	flowerIDs := make([]primitive.ObjectID, 0, len(favorites))
-	for _, favorite := range favorites {
-		if favorite.FlowerID != primitive.NilObjectID {
-			flowerIDs = append(flowerIDs, favorite.FlowerID)
-		}
-	}
-
-	flowerMap, err := fetchFlowerMap(ctx, a.Store.Flowers, flowerIDs)
+	resp, err := a.FavoriteUC.PopulateForAPI(ctx, out)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-
-	response := make([]gin.H, 0, len(favorites))
-	for _, favorite := range favorites {
-		flowerValue := interface{}(favorite.FlowerID)
-		if flower, ok := flowerMap[favorite.FlowerID]; ok {
-			flowerValue = flower
-		}
-		response = append(response, gin.H{
-			"_id":       favorite.ID,
-			"userId":    favorite.UserID,
-			"flowerId":  flowerValue,
-			"createdAt": favorite.CreatedAt,
-			"updatedAt": favorite.UpdatedAt,
-		})
-	}
-
-	c.JSON(http.StatusOK, response)
+	c.JSON(http.StatusOK, resp)
 }
 
 func (a *App) handleDeleteFavorite(c *gin.Context) {
-	favoriteID, err := primitive.ObjectIDFromHex(c.Param("id"))
-	if err != nil {
+	id := c.Param("id")
+	if _, err := primitive.ObjectIDFromHex(id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -121,8 +101,11 @@ func (a *App) handleDeleteFavorite(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	_, err = a.Store.Favorites.DeleteOne(ctx, bson.M{"_id": favoriteID})
-	if err != nil {
+	if a.FavoriteUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Favorite usecase not configured"})
+		return
+	}
+	if err := a.FavoriteUC.Delete(ctx, id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}

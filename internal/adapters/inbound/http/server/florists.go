@@ -4,14 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
-	"FlowerApplication/pkg/server/models"
+	"FlowerApplication/internal/usecase/errs"
+	floristUC "FlowerApplication/internal/usecase/florist"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 func (a *App) handleFloristProfile(c *gin.Context) {
@@ -22,8 +19,8 @@ func (a *App) handleFloristProfile(c *gin.Context) {
 	}
 	authUser := userValue.(AuthUser)
 
-	userID, err := primitive.ObjectIDFromHex(authUser.ID)
-	if err != nil {
+	userID := authUser.ID
+	if _, err := primitive.ObjectIDFromHex(userID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -31,9 +28,17 @@ func (a *App) handleFloristProfile(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	if err := a.Store.Users.FindOne(ctx, bson.M{"_id": userID}, options.FindOne().SetProjection(bson.M{"password": 0})).Decode(&user); err != nil {
-		if err == mongo.ErrNoDocuments {
+	if a.FloristUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Florist usecase not configured"})
+		return
+	}
+	user, err := a.FloristUC.Profile(ctx, userID)
+	if err != nil {
+		if err == errs.ErrUnauthorized {
+			c.JSON(http.StatusForbidden, gin.H{"message": "Access denied. User is not a florist"})
+			return
+		}
+		if err == errs.ErrNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"message": "User not found"})
 			return
 		}
@@ -41,7 +46,7 @@ func (a *App) handleFloristProfile(c *gin.Context) {
 		return
 	}
 
-	if user.Role != "florist" {
+	if string(user.Role) != "florist" {
 		c.JSON(http.StatusForbidden, gin.H{"message": "Access denied. User is not a florist"})
 		return
 	}
@@ -68,28 +73,14 @@ func (a *App) handleUpdateFloristProfile(c *gin.Context) {
 	}
 	authUser := userValue.(AuthUser)
 
-	userID, err := primitive.ObjectIDFromHex(authUser.ID)
-	if err != nil {
+	userID := authUser.ID
+	if _, err := primitive.ObjectIDFromHex(userID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
 
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
-
-	var existing models.User
-	if err := a.Store.Users.FindOne(ctx, bson.M{"_id": userID}).Decode(&existing); err != nil {
-		if err == mongo.ErrNoDocuments {
-			c.JSON(http.StatusNotFound, gin.H{"message": "User not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-	if existing.Role != "florist" {
-		c.JSON(http.StatusForbidden, gin.H{"message": "Access denied. User is not a florist"})
-		return
-	}
 
 	var payload struct {
 		ShopName    *string `json:"shopName"`
@@ -102,24 +93,22 @@ func (a *App) handleUpdateFloristProfile(c *gin.Context) {
 		return
 	}
 
-	updates := bson.M{}
-	if payload.ShopName != nil {
-		updates["shopName"] = strings.TrimSpace(*payload.ShopName)
+	if a.FloristUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Florist usecase not configured"})
+		return
 	}
-	if payload.Phone != nil {
-		updates["phone"] = strings.TrimSpace(*payload.Phone)
-	}
-	if payload.Address != nil {
-		updates["address"] = strings.TrimSpace(*payload.Address)
-	}
-	if payload.Description != nil {
-		updates["description"] = strings.TrimSpace(*payload.Description)
-	}
-	updates["updatedAt"] = time.Now()
-
-	var user models.User
-	if err := a.Store.Users.FindOneAndUpdate(ctx, bson.M{"_id": userID}, bson.M{"$set": updates}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&user); err != nil {
-		if err == mongo.ErrNoDocuments {
+	user, err := a.FloristUC.UpdateProfile(ctx, userID, floristUC.ProfilePatch{
+		ShopName:    payload.ShopName,
+		Phone:       payload.Phone,
+		Address:     payload.Address,
+		Description: payload.Description,
+	})
+	if err != nil {
+		if err == errs.ErrUnauthorized {
+			c.JSON(http.StatusForbidden, gin.H{"message": "Access denied. User is not a florist"})
+			return
+		}
+		if err == errs.ErrNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"message": "User not found"})
 			return
 		}
@@ -150,8 +139,8 @@ func (a *App) handleFloristStatistics(c *gin.Context) {
 		return
 	}
 	authUser := userValue.(AuthUser)
-	userID, err := primitive.ObjectIDFromHex(authUser.ID)
-	if err != nil {
+	userID := authUser.ID
+	if _, err := primitive.ObjectIDFromHex(userID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid resource id"})
 		return
 	}
@@ -159,47 +148,16 @@ func (a *App) handleFloristStatistics(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	if err := a.Store.Users.FindOne(ctx, bson.M{"_id": userID}).Decode(&user); err != nil || user.Role != "florist" {
+	if a.FloristUC == nil {
 		c.JSON(http.StatusForbidden, gin.H{"message": "Access denied"})
 		return
 	}
-
-	floristID := userID.Hex()
-
-	totalFlowers, _ := a.Store.Flowers.CountDocuments(ctx, bson.M{"floristId": userID})
-	availableFlowers, _ := a.Store.Flowers.CountDocuments(ctx, bson.M{"floristId": userID, "available": true})
-	soldOutFlowers, _ := a.Store.Flowers.CountDocuments(ctx, bson.M{"floristId": userID, "available": false})
-
-	totalOrders, _ := a.Store.Orders.CountDocuments(ctx, bson.M{"floristId": floristID})
-	pendingOrders, _ := a.Store.Orders.CountDocuments(ctx, bson.M{"floristId": floristID, "status": "pending"})
-	completedOrders, _ := a.Store.Orders.CountDocuments(ctx, bson.M{"floristId": floristID, "status": "completed"})
-
-	var completed []models.Order
-	cursor, err := a.Store.Orders.Find(ctx, bson.M{"floristId": floristID, "status": "completed"})
-	if err == nil {
-		_ = cursor.All(ctx, &completed)
-		cursor.Close(ctx)
+	out, err := a.FloristUC.Statistics(ctx, userID)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"message": "Access denied"})
+		return
 	}
-
-	totalRevenue := 0.0
-	for _, order := range completed {
-		totalRevenue += order.TotalPrice
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success":             true,
-		"totalFlowers":        totalFlowers,
-		"availableFlowers":    availableFlowers,
-		"soldOutFlowers":      soldOutFlowers,
-		"totalOrders":         totalOrders,
-		"pendingOrders":       pendingOrders,
-		"completedOrders":     completedOrders,
-		"totalRevenue":        formatMoney(totalRevenue),
-		"popularCategory":     "Roses",
-		"mostExpensiveFlower": "Premium Orchid",
-		"cheapestFlower":      "Basic Daisy",
-	})
+	c.JSON(http.StatusOK, out)
 }
 
 func (a *App) handleFloristOrders(c *gin.Context) {
@@ -209,8 +167,8 @@ func (a *App) handleFloristOrders(c *gin.Context) {
 		return
 	}
 	authUser := userValue.(AuthUser)
-	userID, err := primitive.ObjectIDFromHex(authUser.ID)
-	if err != nil {
+	userID := authUser.ID
+	if _, err := primitive.ObjectIDFromHex(userID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid resource id"})
 		return
 	}
@@ -218,31 +176,20 @@ func (a *App) handleFloristOrders(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	if err := a.Store.Users.FindOne(ctx, bson.M{"_id": userID}).Decode(&user); err != nil || user.Role != "florist" {
+	if a.FloristUC == nil || a.OrderUC == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Access denied"})
+		return
+	}
+	orders, err := a.FloristUC.Orders(ctx, userID)
+	if err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Access denied"})
 		return
 	}
-
-	cursor, err := a.Store.Orders.Find(ctx, bson.M{"floristId": userID.Hex()}, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}))
+	populated, err := a.OrderUC.PopulateForAPI(ctx, orders, true, false, true)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var orders []models.Order
-	if err := cursor.All(ctx, &orders); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
-		return
-	}
-
-	populated, err := a.populateOrders(ctx, orders, orderPopulateOptions{User: true, Deliver: true})
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
-		return
-	}
-
 	c.JSON(http.StatusOK, gin.H{"success": true, "orders": populated})
 }
 
@@ -253,8 +200,8 @@ func (a *App) handleFloristFlowers(c *gin.Context) {
 		return
 	}
 	authUser := userValue.(AuthUser)
-	userID, err := primitive.ObjectIDFromHex(authUser.ID)
-	if err != nil {
+	userID := authUser.ID
+	if _, err := primitive.ObjectIDFromHex(userID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -262,48 +209,36 @@ func (a *App) handleFloristFlowers(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	if err := a.Store.Users.FindOne(ctx, bson.M{"_id": userID}).Decode(&user); err != nil || user.Role != "florist" {
+	if a.FloristUC == nil || a.FlowerUC == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Access denied"})
+		return
+	}
+	flowers, err := a.FloristUC.Flowers(ctx, userID)
+	if err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"message": "Access denied"})
 		return
 	}
-
-	cursor, err := a.Store.Flowers.Find(ctx, bson.M{"floristId": userID}, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}))
+	populated, err := a.FlowerUC.PopulateForAPI(ctx, flowers, true, false)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var flowers []models.Flower
-	if err := cursor.All(ctx, &flowers); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	populated, err := a.populateFlowers(ctx, flowers, flowerPopulateOptions{Category: true})
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
 	formatted := make([]gin.H, 0, len(populated))
-	for _, flower := range populated {
+	for _, fl := range populated {
 		formatted = append(formatted, gin.H{
-			"_id":         flower["_id"],
-			"name":        flower["name"],
-			"price":       flower["price"],
-			"description": flower["description"],
-			"image_url":   flower["image_url"],
-			"available":   flower["available"],
-			"categoryId":  flower["categoryId"],
-			"floristId":   flower["floristId"],
-			"city":        flower["city"],
-			"createdAt":   flower["createdAt"],
-			"updatedAt":   flower["updatedAt"],
+			"_id":         fl["_id"],
+			"name":        fl["name"],
+			"price":       fl["price"],
+			"description": fl["description"],
+			"image_url":   fl["image_url"],
+			"available":   fl["available"],
+			"categoryId":  fl["categoryId"],
+			"floristId":   fl["floristId"],
+			"city":        fl["city"],
+			"createdAt":   fl["createdAt"],
+			"updatedAt":   fl["updatedAt"],
 		})
 	}
-
 	c.JSON(http.StatusOK, formatted)
 }
 

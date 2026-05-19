@@ -2,13 +2,13 @@ package server
 
 import (
 	"net/http"
+	"strings"
 
-	"FlowerApplication/pkg/server/models"
-	"FlowerApplication/pkg/server/utils"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
+	"FlowerApplication/internal/usecase/category"
+	"FlowerApplication/internal/usecase/errs"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func (a *App) handleCreateCategory(c *gin.Context) {
@@ -25,13 +25,24 @@ func (a *App) handleCreateCategory(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	result, err := a.Store.Categories.InsertOne(ctx, bson.M{"name": payload.Name})
+	if a.CategoryUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Category usecase not configured"})
+		return
+	}
+
+	out, err := a.CategoryUC.Create(ctx, payload.Name)
 	if err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Name is required"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	payload.ID, _ = result.InsertedID.(primitive.ObjectID)
+	if oid, err := primitive.ObjectIDFromHex(out.ID); err == nil {
+		payload.ID = oid
+	}
 	c.JSON(http.StatusCreated, payload)
 }
 
@@ -39,58 +50,76 @@ func (a *App) handleListCategories(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	findOptions := utils.BuildFindOptions(c, "name")
-	cursor, err := a.Store.Categories.Find(ctx, bson.M{}, findOptions)
+	if a.CategoryUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Category usecase not configured"})
+		return
+	}
+
+	sort := strings.TrimSpace(c.Query("sort"))
+	if sort == "" {
+		sort = "name"
+	}
+	out, err := a.CategoryUC.List(ctx, category.ListOptions{Sort: sort})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
 
-	var categories []models.Category
-	if err := cursor.All(ctx, &categories); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
+	categories := make([]models.Category, 0, len(out))
+	for _, item := range out {
+		var oid primitive.ObjectID
+		if parsed, err := primitive.ObjectIDFromHex(item.ID); err == nil {
+			oid = parsed
+		}
+		categories = append(categories, models.Category{ID: oid, Name: item.Name})
 	}
-
 	c.JSON(http.StatusOK, categories)
 }
 
 func (a *App) handleGetCategory(c *gin.Context) {
-	id, err := utils.ParseObjectID(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
-		return
-	}
-
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var category models.Category
-	if err := a.Store.Categories.FindOne(ctx, bson.M{"_id": id}).Decode(&category); err != nil {
-		if err == mongo.ErrNoDocuments {
-			c.JSON(http.StatusNotFound, gin.H{"message": "Not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+	if a.CategoryUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Category usecase not configured"})
 		return
 	}
 
-	c.JSON(http.StatusOK, category)
+	out, err := a.CategoryUC.Get(ctx, strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		switch err {
+		case errs.ErrValidation:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
+		case errs.ErrNotFound:
+			c.JSON(http.StatusNotFound, gin.H{"message": "Not found"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		}
+		return
+	}
+
+	var oid primitive.ObjectID
+	if parsed, err := primitive.ObjectIDFromHex(out.ID); err == nil {
+		oid = parsed
+	}
+	c.JSON(http.StatusOK, models.Category{ID: oid, Name: out.Name})
 }
 
 func (a *App) handleDeleteCategory(c *gin.Context) {
-	id, err := utils.ParseObjectID(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
-		return
-	}
-
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	_, err = a.Store.Categories.DeleteOne(ctx, bson.M{"_id": id})
+	if a.CategoryUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Category usecase not configured"})
+		return
+	}
+
+	err := a.CategoryUC.Delete(ctx, strings.TrimSpace(c.Param("id")))
 	if err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}

@@ -5,11 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"FlowerApplication/pkg/server/models"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
+	"FlowerApplication/internal/usecase/errs"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func (a *App) handleCreateNotification(c *gin.Context) {
@@ -66,12 +65,20 @@ func (a *App) handleCreateNotification(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	result, err := a.Store.Notifications.InsertOne(ctx, notification)
-	if err != nil {
+	if a.NotificationUC == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create notification"})
 		return
 	}
-	if oid, ok := result.InsertedID.(primitive.ObjectID); ok {
+	out, err := a.NotificationUC.Create(ctx, input.ToUser, fromID, message)
+	if err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid input"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create notification"})
+		return
+	}
+	if oid, err := primitive.ObjectIDFromHex(out.ID); err == nil {
 		notification.ID = oid
 	}
 
@@ -103,56 +110,25 @@ func (a *App) handleGetMyNotifications(c *gin.Context) {
 		return
 	}
 
-	filter := bson.M{"to_user": userObjID}
-
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	cursor, err := a.Store.Notifications.Find(ctx, filter)
+	_ = userObjID
+	if a.NotificationUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch"})
+		return
+	}
+	out, err := a.NotificationUC.List(ctx, userID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch"})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var notifications []models.Notification
-
-	for cursor.Next(ctx) {
-		var notification models.Notification
-		if err := cursor.Decode(&notification); err == nil {
-			notifications = append(notifications, notification)
-		}
-	}
-
-	fromIDs := make([]primitive.ObjectID, 0, len(notifications))
-	for _, notification := range notifications {
-		if notification.FromUser != primitive.NilObjectID {
-			fromIDs = append(fromIDs, notification.FromUser)
-		}
-	}
-
-	userMap, err := fetchUserMap(ctx, a.Store.Users, fromIDs)
+	resp, err := a.NotificationUC.PopulateForAPI(ctx, out)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	response := make([]gin.H, 0, len(notifications))
-	for _, notification := range notifications {
-		fromValue := interface{}(notification.FromUser)
-		if user, ok := userMap[notification.FromUser]; ok {
-			fromValue = user
-		}
-		response = append(response, gin.H{
-			"_id":        notification.ID,
-			"from_user":  fromValue,
-			"to_user":    notification.ToUser,
-			"message":    notification.Message,
-			"created_at": notification.CreatedAt,
-		})
-	}
-
-	c.JSON(http.StatusOK, response)
+	c.JSON(http.StatusOK, resp)
 }
 
 func (a *App) handleDeleteNotification(c *gin.Context) {
@@ -165,27 +141,17 @@ func (a *App) handleDeleteNotification(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var res *mongo.DeleteResult
-	var err error
-
-	if objectID, parseErr := primitive.ObjectIDFromHex(rawID); parseErr == nil {
-		res, err = a.Store.Notifications.DeleteOne(ctx, bson.M{"_id": objectID})
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if res.DeletedCount > 0 {
-			c.JSON(http.StatusOK, gin.H{"success": true})
-			return
-		}
+	if a.NotificationUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "notification not found"})
+		return
 	}
 
-	res, err = a.Store.Notifications.DeleteOne(ctx, bson.M{"_id": rawID})
+	deleted, err := a.NotificationUC.Delete(ctx, rawID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if res.DeletedCount == 0 {
+	if !deleted {
 		c.JSON(http.StatusNotFound, gin.H{"error": "notification not found"})
 		return
 	}

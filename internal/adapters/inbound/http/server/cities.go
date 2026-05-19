@@ -3,34 +3,41 @@ package server
 import (
 	"net/http"
 	"strings"
-	"time"
 
-	"FlowerApplication/pkg/server/models"
-	"FlowerApplication/pkg/server/utils"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
+	"FlowerApplication/internal/usecase/city"
+	"FlowerApplication/internal/usecase/errs"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func (a *App) handleListCities(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	findOptions := utils.BuildFindOptions(c, "name")
-	cursor, err := a.Store.Cities.Find(ctx, bson.M{}, findOptions)
+	if a.CityUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "City usecase not configured"})
+		return
+	}
+
+	sort := strings.TrimSpace(c.Query("sort"))
+	if sort == "" {
+		sort = "name"
+	}
+	out, err := a.CityUC.List(ctx, city.ListOptions{Sort: sort})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
 
-	var cities []models.City
-	if err := cursor.All(ctx, &cities); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
+	cities := make([]models.City, 0, len(out))
+	for _, item := range out {
+		var oid primitive.ObjectID
+		if parsed, err := primitive.ObjectIDFromHex(item.ID); err == nil {
+			oid = parsed
+		}
+		cities = append(cities, models.City{ID: oid, Name: item.Name, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt})
 	}
-
 	c.JSON(http.StatusOK, cities)
 }
 
@@ -52,31 +59,27 @@ func (a *App) handleCreateCity(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var existing models.City
-	err := a.Store.Cities.FindOne(ctx, bson.M{"name": name}).Decode(&existing)
-	if err == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "City already exists"})
-		return
-	}
-	if err != nil && err != mongo.ErrNoDocuments {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+	if a.CityUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "City usecase not configured"})
 		return
 	}
 
-	city := models.City{
-		Name:      name,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-
-	result, err := a.Store.Cities.InsertOne(ctx, city)
+	out, err := a.CityUC.Create(ctx, name)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		switch err {
+		case errs.ErrValidation:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "City name is required"})
+		case errs.ErrAlreadyExists:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "City already exists"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		}
 		return
 	}
-	if oid, ok := result.InsertedID.(primitive.ObjectID); ok {
-		city.ID = oid
-	}
 
-	c.JSON(http.StatusCreated, city)
+	var oid primitive.ObjectID
+	if parsed, err := primitive.ObjectIDFromHex(out.ID); err == nil {
+		oid = parsed
+	}
+	c.JSON(http.StatusCreated, models.City{ID: oid, Name: out.Name, CreatedAt: out.CreatedAt, UpdatedAt: out.UpdatedAt})
 }

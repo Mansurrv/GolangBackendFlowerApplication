@@ -6,10 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"FlowerApplication/pkg/server/models"
-	"FlowerApplication/pkg/server/utils"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
+	"FlowerApplication/internal/usecase/errs"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -17,26 +16,33 @@ func (a *App) handleListPromotions(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	includeAll := strings.ToLower(c.Query("all")) == "true"
-	filter := bson.M{}
-	if !includeAll {
-		filter["isActive"] = true
+	if a.PromotionUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Promotion usecase not configured"})
+		return
 	}
-
-	findOptions := utils.BuildFindOptions(c, "sortOrder -createdAt")
-	cursor, err := a.Store.Promotions.Find(ctx, filter, findOptions)
+	includeAll := strings.ToLower(c.Query("all")) == "true"
+	out, err := a.PromotionUC.List(ctx, includeAll, strings.TrimSpace(c.Query("sort")), strings.TrimSpace(c.Query("fields")))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var promotions []models.Promotion
-	if err := cursor.All(ctx, &promotions); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
+	promotions := make([]models.Promotion, 0, len(out))
+	for _, p := range out {
+		var oid primitive.ObjectID
+		if parsed, err := primitive.ObjectIDFromHex(p.ID); err == nil {
+			oid = parsed
+		}
+		promotions = append(promotions, models.Promotion{
+			ID:        oid,
+			Title:     p.Title,
+			Subtitle:  p.Subtitle,
+			ImageURL:  p.ImageURL,
+			IsActive:  p.IsActive,
+			SortOrder: p.SortOrder,
+			CreatedAt: p.CreatedAt,
+			UpdatedAt: p.UpdatedAt,
+		})
 	}
-
 	c.JSON(http.StatusOK, promotions)
 }
 
@@ -88,12 +94,21 @@ func (a *App) handleCreatePromotion(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	result, err := a.Store.Promotions.InsertOne(ctx, promotion)
+	if a.PromotionUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Promotion usecase not configured"})
+		return
+	}
+
+	out, err := a.PromotionUC.Create(ctx, promotion.Title, promotion.Subtitle, promotion.ImageURL, promotion.IsActive, promotion.SortOrder)
 	if err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Title and imageUrl are required"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	if oid, ok := result.InsertedID.(primitive.ObjectID); ok {
+	if oid, err := primitive.ObjectIDFromHex(out.ID); err == nil {
 		promotion.ID = oid
 	}
 
@@ -101,8 +116,8 @@ func (a *App) handleCreatePromotion(c *gin.Context) {
 }
 
 func (a *App) handleDeletePromotion(c *gin.Context) {
-	promotionID, err := primitive.ObjectIDFromHex(c.Param("id"))
-	if err != nil {
+	id := c.Param("id")
+	if _, err := primitive.ObjectIDFromHex(id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -110,12 +125,17 @@ func (a *App) handleDeletePromotion(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	res, err := a.Store.Promotions.DeleteOne(ctx, bson.M{"_id": promotionID})
+	if a.PromotionUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Promotion usecase not configured"})
+		return
+	}
+
+	deleted, err := a.PromotionUC.Delete(ctx, id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	if res.DeletedCount == 0 {
+	if !deleted {
 		c.JSON(http.StatusNotFound, gin.H{"message": "Promotion not found"})
 		return
 	}

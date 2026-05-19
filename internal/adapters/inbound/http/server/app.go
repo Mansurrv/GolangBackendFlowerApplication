@@ -1,18 +1,77 @@
 package server
 
-import "github.com/gin-gonic/gin"
+import (
+	authUC "FlowerApplication/internal/usecase/auth"
+	categoryUC "FlowerApplication/internal/usecase/category"
+	cityUC "FlowerApplication/internal/usecase/city"
+	flowerUC "FlowerApplication/internal/usecase/flower"
+	orderUC "FlowerApplication/internal/usecase/order"
+	favoriteUC "FlowerApplication/internal/usecase/favorite"
+	promotionUC "FlowerApplication/internal/usecase/promotion"
+	notificationUC "FlowerApplication/internal/usecase/notification"
+	routeUC "FlowerApplication/internal/usecase/route"
+	userUC "FlowerApplication/internal/usecase/user"
+	adminUC "FlowerApplication/internal/usecase/admin"
+	floristUC "FlowerApplication/internal/usecase/florist"
+	orderItemUC "FlowerApplication/internal/usecase/orderitem"
+
+	"github.com/gin-gonic/gin"
+)
 
 type App struct {
 	Store     *Store
 	JWTSecret []byte
 	Env       string
+	AuthUC    *authUC.UseCase
+	CategoryUC *categoryUC.UseCase
+	CityUC    *cityUC.UseCase
+	FlowerUC  *flowerUC.UseCase
+	OrderUC   *orderUC.UseCase
+	FavoriteUC *favoriteUC.UseCase
+	PromotionUC *promotionUC.UseCase
+	NotificationUC *notificationUC.UseCase
+	RouteUC *routeUC.UseCase
+	UserUC *userUC.UseCase
+	AdminUC *adminUC.UseCase
+	FloristUC *floristUC.UseCase
+	OrderItemUC *orderItemUC.UseCase
 }
 
-func NewApp(store *Store, jwtSecret []byte, env string) *App {
+func NewApp(
+	store *Store,
+	jwtSecret []byte,
+	env string,
+	authUseCase *authUC.UseCase,
+	categoryUseCase *categoryUC.UseCase,
+	cityUseCase *cityUC.UseCase,
+	flowerUseCase *flowerUC.UseCase,
+	orderUseCase *orderUC.UseCase,
+	favoriteUseCase *favoriteUC.UseCase,
+	promotionUseCase *promotionUC.UseCase,
+	notificationUseCase *notificationUC.UseCase,
+	routeUseCase *routeUC.UseCase,
+	userUseCase *userUC.UseCase,
+	adminUseCase *adminUC.UseCase,
+	floristUseCase *floristUC.UseCase,
+	orderItemUseCase *orderItemUC.UseCase,
+) *App {
 	return &App{
 		Store:     store,
 		JWTSecret: jwtSecret,
 		Env:       env,
+		AuthUC:    authUseCase,
+		CategoryUC: categoryUseCase,
+		CityUC:    cityUseCase,
+		FlowerUC:  flowerUseCase,
+		OrderUC:   orderUseCase,
+		FavoriteUC: favoriteUseCase,
+		PromotionUC: promotionUseCase,
+		NotificationUC: notificationUseCase,
+		RouteUC: routeUseCase,
+		UserUC: userUseCase,
+		AdminUC: adminUseCase,
+		FloristUC: floristUseCase,
+		OrderItemUC: orderItemUseCase,
 	}
 }
 

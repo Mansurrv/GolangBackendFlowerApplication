@@ -1,0 +1,135 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+import "google/protobuf/timestamp.proto";
+import "flowerapp/v1/orders.proto";
+import "flowerapp/v1/flowers.proto";
+
+service UserService {
+  rpc List(UserListRequest) returns (UserListResponse);
+  rpc Get(UserGetRequest) returns (User);
+  rpc UpdateProfile(UserUpdateProfileRequest) returns (UserUpdateProfileResponse);
+}
+
+service AdminService {
+  rpc ListUsers(AdminListUsersRequest) returns (AdminListUsersResponse);
+  rpc UpdateUser(AdminUpdateUserRequest) returns (User);
+  rpc DeleteUser(AdminDeleteUserRequest) returns (AdminDeleteUserResponse);
+}
+
+service FloristService {
+  rpc Profile(FloristProfileRequest) returns (FloristProfileResponse);
+  rpc UpdateProfile(FloristUpdateProfileRequest) returns (FloristUpdateProfileResponse);
+  rpc Statistics(FloristStatisticsRequest) returns (FloristStatisticsResponse);
+  rpc Orders(FloristOrdersRequest) returns (FloristOrdersResponse);
+  rpc Flowers(FloristFlowersRequest) returns (FloristFlowersResponse);
+}
+
+message User {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+  string role = 4;
+  string city = 5;
+  string phone = 6;
+  string shop_name = 7;
+  string address = 8;
+  string description = 9;
+  double rating = 10;
+  int32 total_reviews = 11;
+  string status = 12;
+  string profile_image = 13;
+  google.protobuf.Timestamp created_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+}
+
+message UserListRequest {
+  string q = 1;
+  string email = 2;
+  string role = 3;
+  string sort = 4;
+  string fields = 5;
+}
+
+message UserListResponse { repeated User users = 1; }
+message UserGetRequest { string id = 1; }
+
+message UserUpdateProfileRequest {
+  string user_id = 1;
+  optional string name = 2;
+  optional string city = 3;
+  optional string phone = 4;
+}
+
+message UserUpdateProfileResponse {
+  bool success = 1;
+  User user = 2;
+}
+
+message AdminListUsersRequest {
+  string role = 1;
+  string status = 2;
+  string q = 3;
+  string sort = 4;
+  string fields = 5;
+}
+message AdminListUsersResponse { repeated User users = 1; }
+
+message AdminUpdateUserRequest {
+  string id = 1;
+  map<string, string> updates = 2;
+}
+
+message AdminDeleteUserRequest { string id = 1; string actor_id = 2; }
+message AdminDeleteUserResponse { string message = 1; }
+
+message FloristProfileRequest { string user_id = 1; }
+message FloristProfileResponse {
+  string shop_name = 1;
+  string email = 2;
+  string phone = 3;
+  string city = 4;
+  string address = 5;
+  string description = 6;
+  double rating = 7;
+  int32 total_reviews = 8;
+  string status = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+message FloristUpdateProfileRequest {
+  string user_id = 1;
+  optional string shop_name = 2;
+  optional string phone = 3;
+  optional string address = 4;
+  optional string description = 5;
+}
+
+message FloristUpdateProfileResponse {
+  string message = 1;
+  map<string, string> profile = 2;
+}
+
+message FloristStatisticsRequest { string user_id = 1; }
+message FloristStatisticsResponse {
+  bool success = 1;
+  int64 total_flowers = 2;
+  int64 available_flowers = 3;
+  int64 sold_out_flowers = 4;
+  int64 total_orders = 5;
+  int64 pending_orders = 6;
+  int64 completed_orders = 7;
+  string total_revenue = 8;
+  string popular_category = 9;
+  string most_expensive_flower = 10;
+  string cheapest_flower = 11;
+}
+
+message FloristOrdersRequest { string user_id = 1; }
+message FloristOrdersResponse { bool success = 1; repeated Order orders = 2; }
+
+message FloristFlowersRequest { string user_id = 1; }
+message FloristFlowersResponse { repeated Flower flowers = 1; }

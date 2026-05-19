@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+import "google/protobuf/timestamp.proto";
+
+service RouteService {
+  rpc Create(RouteCreateRequest) returns (Route);
+  rpc ByOrder(RouteByOrderRequest) returns (RouteByOrderResponse);
+}
+
+message Route {
+  string id = 1;
+  string order_id = 2;
+  string start_point = 3;
+  string end_point = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+}
+
+message RouteCreateRequest {
+  string order_id = 1;
+  string start_point = 2;
+  string end_point = 3;
+}
+
+message RouteByOrderRequest { string order_id = 1; }
+message RouteByOrderResponse { Route route = 1; }
+

@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+service CategoryService {
+  rpc Create(CategoryCreateRequest) returns (Category);
+  rpc List(CategoryListRequest) returns (CategoryListResponse);
+  rpc Get(CategoryGetRequest) returns (Category);
+  rpc Delete(CategoryDeleteRequest) returns (CategoryDeleteResponse);
+}
+
+message Category {
+  string id = 1;
+  string name = 2;
+}
+
+message CategoryCreateRequest {
+  string name = 1;
+}
+
+message CategoryListRequest {
+  string sort = 1;
+}
+
+message CategoryListResponse {
+  repeated Category categories = 1;
+}
+
+message CategoryGetRequest {
+  string id = 1;
+}
+
+message CategoryDeleteRequest {
+  string id = 1;
+}
+
+message CategoryDeleteResponse {
+  string message = 1;
+}

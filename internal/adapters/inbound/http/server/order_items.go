@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"time"
 
-	"FlowerApplication/pkg/server/models"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
+	"FlowerApplication/internal/usecase/errs"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -47,13 +47,20 @@ func (a *App) handleCreateOrderItem(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	result, err := a.Store.OrderItems.InsertOne(ctx, item)
+	if a.OrderItemUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "OrderItem usecase not configured"})
+		return
+	}
+	out, err := a.OrderItemUC.Create(ctx, payload.OrderID, payload.FlowerID, payload.Quantity, payload.Price)
 	if err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid orderId"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-
-	if oid, ok := result.InsertedID.(primitive.ObjectID); ok {
+	if oid, err := primitive.ObjectIDFromHex(out.ID); err == nil {
 		item.ID = oid
 	}
 
@@ -61,8 +68,8 @@ func (a *App) handleCreateOrderItem(c *gin.Context) {
 }
 
 func (a *App) handleOrderItemsByOrder(c *gin.Context) {
-	orderID, err := primitive.ObjectIDFromHex(c.Param("orderId"))
-	if err != nil {
+	orderID := c.Param("orderId")
+	if _, err := primitive.ObjectIDFromHex(orderID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -70,48 +77,19 @@ func (a *App) handleOrderItemsByOrder(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	cursor, err := a.Store.OrderItems.Find(ctx, bson.M{"orderId": orderID})
+	if a.OrderItemUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "OrderItem usecase not configured"})
+		return
+	}
+	out, err := a.OrderItemUC.ListByOrder(ctx, orderID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var items []models.OrderItem
-	if err := cursor.All(ctx, &items); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	flowerIDs := make([]primitive.ObjectID, 0, len(items))
-	for _, item := range items {
-		if item.FlowerID != primitive.NilObjectID {
-			flowerIDs = append(flowerIDs, item.FlowerID)
-		}
-	}
-
-	flowerMap, err := fetchFlowerMap(ctx, a.Store.Flowers, flowerIDs)
+	resp, err := a.OrderItemUC.PopulateForAPI(ctx, out)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-
-	response := make([]gin.H, 0, len(items))
-	for _, item := range items {
-		flowerValue := interface{}(item.FlowerID)
-		if flower, ok := flowerMap[item.FlowerID]; ok {
-			flowerValue = flower
-		}
-		response = append(response, gin.H{
-			"_id":       item.ID,
-			"orderId":   item.OrderID,
-			"flowerId":  flowerValue,
-			"quantity":  item.Quantity,
-			"price":     item.Price,
-			"createdAt": item.CreatedAt,
-			"updatedAt": item.UpdatedAt,
-		})
-	}
-
-	c.JSON(http.StatusOK, response)
+	c.JSON(http.StatusOK, resp)
 }

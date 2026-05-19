@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+service NotificationService {
+  rpc Create(NotificationCreateRequest) returns (Notification);
+  rpc My(NotificationMyRequest) returns (NotificationMyResponse);
+  rpc Delete(NotificationDeleteRequest) returns (NotificationDeleteResponse);
+}
+
+message Notification {
+  string id = 1;
+  string from_user = 2;
+  string to_user = 3;
+  string message = 4;
+  int64 created_at = 5;
+}
+
+message NotificationCreateRequest {
+  string to_user = 1;
+  string from_user = 2;
+  string message = 3;
+}
+
+message NotificationMyRequest {
+  string to_user = 1;
+}
+
+message NotificationMyResponse {
+  repeated Notification notifications = 1;
+}
+
+message NotificationDeleteRequest { string id = 1; }
+message NotificationDeleteResponse { bool success = 1; }
+

@@ -1,0 +1,129 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+import "google/protobuf/timestamp.proto";
+
+service FlowerService {
+  rpc Create(FlowerCreateRequest) returns (Flower);
+  rpc List(FlowerListRequest) returns (FlowerListResponse);
+  rpc AdvancedSearch(FlowerAdvancedSearchRequest) returns (FlowerAdvancedSearchResponse);
+  rpc Search(FlowerSearchRequest) returns (FlowerSearchResponse);
+  rpc Popular(FlowerPopularRequest) returns (FlowerPopularResponse);
+  rpc ByCategory(FlowersByCategoryRequest) returns (FlowerListResponse);
+  rpc ByCity(FlowersByCityRequest) returns (FlowerListResponse);
+  rpc Update(FlowerUpdateRequest) returns (Flower);
+  rpc Delete(FlowerDeleteRequest) returns (FlowerDeleteResponse);
+}
+
+message Flower {
+  string id = 1;
+  string name = 2;
+  double price = 3;
+  string description = 4;
+  string image_url = 5;
+  bool available = 6;
+  string category_id = 7;
+  string florist_id = 8;
+  string city = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message FlowerCreateRequest {
+  string name = 1;
+  double price = 2;
+  string description = 3;
+  string image_url = 4;
+  bool available = 5;
+  string category_id = 6;
+  string florist_id = 7;
+  string city = 8;
+}
+
+message FlowerListRequest {
+  string q = 1;
+  string category_id = 2;
+  string florist_id = 3;
+  string city = 4;
+  optional bool available = 5;
+  optional double min_price = 6;
+  optional double max_price = 7;
+  string sort = 8;
+  string fields = 9;
+  bool populate_category = 10;
+  bool populate_florist = 11;
+}
+
+message FlowerListResponse {
+  repeated Flower flowers = 1;
+}
+
+message FlowerAdvancedSearchRequest {
+  string q = 1;
+  string category = 2;
+  optional bool available = 3;
+  optional double min_price = 4;
+  optional double max_price = 5;
+}
+
+message FlowerAdvancedSearchResponse {
+  bool success = 1;
+  int32 count = 2;
+  repeated Flower flowers = 3;
+}
+
+message FlowerSearchRequest {
+  string q = 1;
+}
+
+message FlowerSearchResponse {
+  bool success = 1;
+  int32 count = 2;
+  repeated Flower flowers = 3;
+}
+
+message FlowerPopularRequest {
+  int64 limit = 1;
+}
+
+message FlowerPopularResponse {
+  bool success = 1;
+  int32 count = 2;
+  repeated Flower flowers = 3;
+}
+
+message FlowersByCategoryRequest {
+  string category_id = 1;
+  string sort = 2;
+  string fields = 3;
+}
+
+message FlowersByCityRequest {
+  string city = 1;
+  string sort = 2;
+  string fields = 3;
+}
+
+message FlowerUpdateRequest {
+  string id = 1;
+  optional string name = 2;
+  optional double price = 3;
+  optional string description = 4;
+  optional string image_url = 5;
+  optional bool available = 6;
+  optional string category_id = 7;
+  optional string florist_id = 8;
+  optional string city = 9;
+}
+
+message FlowerDeleteRequest {
+  string id = 1;
+}
+
+message FlowerDeleteResponse {
+  string message = 1;
+}
+

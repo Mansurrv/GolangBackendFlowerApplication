@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+import "google/protobuf/timestamp.proto";
+
+service FavoriteService {
+  rpc Create(FavoriteCreateRequest) returns (Favorite);
+  rpc ByUser(FavoritesByUserRequest) returns (FavoritesByUserResponse);
+  rpc Delete(FavoriteDeleteRequest) returns (FavoriteDeleteResponse);
+}
+
+message Favorite {
+  string id = 1;
+  string user_id = 2;
+  string flower_id = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+message FavoriteCreateRequest { string user_id = 1; string flower_id = 2; }
+message FavoritesByUserRequest { string user_id = 1; }
+message FavoritesByUserResponse { repeated Favorite favorites = 1; }
+message FavoriteDeleteRequest { string id = 1; }
+message FavoriteDeleteResponse { string message = 1; }
+

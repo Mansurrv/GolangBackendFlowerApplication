@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+import "google/protobuf/timestamp.proto";
+
+service OrderService {
+  rpc Create(OrderCreateRequest) returns (Order);
+  rpc List(OrderListRequest) returns (OrderListResponse);
+  rpc ByUser(OrderByUserRequest) returns (OrderListResponse);
+  rpc ByFlorist(OrderByFloristRequest) returns (OrderListResponse);
+  rpc ByDeliver(OrderByDeliverRequest) returns (OrderListResponse);
+  rpc Available(OrderAvailableRequest) returns (OrderListResponse);
+  rpc ByFlower(OrderByFlowerRequest) returns (OrderListResponse);
+  rpc MissingFlorist(OrderMissingFloristRequest) returns (OrderMissingFloristResponse);
+  rpc FixFlorist(OrderFixFloristRequest) returns (OrderFixFloristResponse);
+  rpc UpdateStatus(OrderUpdateStatusRequest) returns (Order);
+  rpc AssignDeliver(OrderAssignDeliverRequest) returns (Order);
+  rpc AssignFlorist(OrderAssignFloristRequest) returns (Order);
+  rpc Delete(OrderDeleteRequest) returns (OrderDeleteResponse);
+}
+
+message OrderItemInline {
+  string flower_id = 1;
+  int32 quantity = 2;
+  double price = 3;
+}
+
+message Order {
+  string id = 1;
+  string user_id = 2;
+  string florist_id = 3;
+  string deliver_id = 4;
+  string status = 5;
+  double total_price = 6;
+  string city = 7;
+  string order_number = 8;
+  string delivery_address = 9;
+  repeated OrderItemInline items = 10;
+  google.protobuf.Timestamp created_at = 11;
+}
+
+message OrderCreateRequest {
+  string user_id = 1;
+  string florist_id = 2;
+  string deliver_id = 3;
+  string status = 4;
+  double total_price = 5;
+  string city = 6;
+  string order_number = 7;
+  string delivery_address = 8;
+  repeated OrderItemInline items = 9;
+}
+
+message OrderListRequest {
+  string status = 1;
+  string user_id = 2;
+  string florist_id = 3;
+  string deliver_id = 4;
+  string sort = 5;
+  string fields = 6;
+}
+
+message OrderListResponse {
+  repeated Order orders = 1;
+}
+
+message OrderByUserRequest { string user_id = 1; string sort = 2; string fields = 3; }
+message OrderByFloristRequest { string florist_id = 1; string sort = 2; string fields = 3; }
+message OrderByDeliverRequest { string deliver_id = 1; string sort = 2; string fields = 3; }
+message OrderAvailableRequest { string sort = 1; string fields = 2; }
+message OrderByFlowerRequest { string flower_id = 1; string sort = 2; string fields = 3; }
+
+message OrderMissingFloristRequest {}
+message OrderMissingFloristResponse {
+  int32 count = 1;
+  repeated Order orders = 2;
+  string message = 3;
+}
+
+message OrderFixFloristRequest {}
+message OrderFixFloristResponse {
+  bool success = 1;
+  int32 updated = 2;
+  repeated FixError errors = 3;
+  string message = 4;
+}
+
+message FixError {
+  string order_id = 1;
+  string error = 2;
+}
+
+message OrderUpdateStatusRequest { string id = 1; string status = 2; }
+message OrderAssignDeliverRequest { string id = 1; string deliver_id = 2; }
+message OrderAssignFloristRequest { string id = 1; string florist_id = 2; }
+message OrderDeleteRequest { string id = 1; }
+message OrderDeleteResponse { string message = 1; }
+

@@ -3,63 +3,65 @@ package server
 import (
 	"net/http"
 	"strings"
-	"time"
 
-	"FlowerApplication/pkg/server/models"
-	"FlowerApplication/pkg/server/utils"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
+	"FlowerApplication/internal/usecase/errs"
+	userUC "FlowerApplication/internal/usecase/user"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 func (a *App) handleListUsers(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	filter := bson.M{}
-	q := strings.TrimSpace(c.Query("q"))
-	email := strings.TrimSpace(c.Query("email"))
-	role := strings.TrimSpace(c.Query("role"))
-	if role != "" {
-		filter["role"] = role
-	} else if q == "" && email == "" {
-		filter["role"] = "user"
+	if a.UserUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "User usecase not configured"})
+		return
 	}
-
-	if q != "" {
-		filter["$or"] = []bson.M{
-			{"name": bson.M{"$regex": q, "$options": "i"}},
-			{"email": bson.M{"$regex": q, "$options": "i"}},
-		}
-	} else if email != "" {
-		filter["email"] = bson.M{"$regex": email, "$options": "i"}
-	}
-	findOptions := utils.BuildFindOptions(c, "-createdAt")
-	if c.Query("fields") == "" {
-		findOptions.SetProjection(bson.M{"password": 0})
-	}
-
-	cursor, err := a.Store.Users.Find(ctx, filter, findOptions)
+	out, err := a.UserUC.List(ctx, userUC.ListQuery{
+		Q:      strings.TrimSpace(c.Query("q")),
+		Email:  strings.TrimSpace(c.Query("email")),
+		Role:   strings.TrimSpace(c.Query("role")),
+		Sort:   strings.TrimSpace(c.Query("sort")),
+		Fields: strings.TrimSpace(c.Query("fields")),
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	users := make([]models.User, 0)
-	if err := cursor.All(ctx, &users); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
+	users := make([]models.User, 0, len(out))
+	for _, u := range out {
+		var oid primitive.ObjectID
+		if parsed, err := primitive.ObjectIDFromHex(u.ID); err == nil {
+			oid = parsed
+		}
+		users = append(users, models.User{
+			ID:           oid,
+			Name:         u.Name,
+			Email:        u.Email,
+			Role:         string(u.Role),
+			City:         u.City,
+			Phone:        u.Phone,
+			ShopName:     u.ShopName,
+			Address:      u.Address,
+			Description:  u.Description,
+			Rating:       u.Rating,
+			TotalReviews: u.TotalReviews,
+			Status:       u.Status,
+			ProfileImage: u.ProfileImage,
+			LastActivity: u.LastActivity,
+			VehicleType:  u.VehicleType,
+			CreatedAt:    u.CreatedAt,
+			UpdatedAt:    u.UpdatedAt,
+		})
 	}
-
 	c.JSON(http.StatusOK, users)
 }
 
 func (a *App) handleGetUser(c *gin.Context) {
-	id, err := primitive.ObjectIDFromHex(c.Param("id"))
-	if err != nil {
+	id := strings.TrimSpace(c.Param("id"))
+	if _, err := primitive.ObjectIDFromHex(id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -67,10 +69,14 @@ func (a *App) handleGetUser(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	err = a.Store.Users.FindOne(ctx, bson.M{"_id": id}, options.FindOne().SetProjection(bson.M{"password": 0})).Decode(&user)
+	if a.UserUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "User usecase not configured"})
+		return
+	}
+
+	u, err := a.UserUC.Get(ctx, id)
 	if err != nil {
-		if err == mongo.ErrNoDocuments {
+		if err == errs.ErrNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"message": "Пользователь не найден"})
 			return
 		}
@@ -78,12 +84,34 @@ func (a *App) handleGetUser(c *gin.Context) {
 		return
 	}
 
-	if user.Role != "user" {
+	if string(u.Role) != "user" {
 		c.JSON(http.StatusForbidden, gin.H{"message": "Доступ запрещен. Только пользователи с ролью 'user'"})
 		return
 	}
 
-	c.JSON(http.StatusOK, user)
+	var oid primitive.ObjectID
+	if parsed, err := primitive.ObjectIDFromHex(u.ID); err == nil {
+		oid = parsed
+	}
+	c.JSON(http.StatusOK, models.User{
+		ID:           oid,
+		Name:         u.Name,
+		Email:        u.Email,
+		Role:         string(u.Role),
+		City:         u.City,
+		Phone:        u.Phone,
+		ShopName:     u.ShopName,
+		Address:      u.Address,
+		Description:  u.Description,
+		Rating:       u.Rating,
+		TotalReviews: u.TotalReviews,
+		Status:       u.Status,
+		ProfileImage: u.ProfileImage,
+		LastActivity: u.LastActivity,
+		VehicleType:  u.VehicleType,
+		CreatedAt:    u.CreatedAt,
+		UpdatedAt:    u.UpdatedAt,
+	})
 }
 
 func (a *App) handleUpdateUserProfile(c *gin.Context) {
@@ -108,31 +136,26 @@ func (a *App) handleUpdateUserProfile(c *gin.Context) {
 		return
 	}
 
-	userID, err := primitive.ObjectIDFromHex(authUser.ID)
-	if err != nil {
+	if _, err := primitive.ObjectIDFromHex(authUser.ID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
 
-	updates := bson.M{}
-	if payload.Name != nil {
-		updates["name"] = strings.TrimSpace(*payload.Name)
-	}
-	if payload.City != nil {
-		updates["city"] = strings.TrimSpace(*payload.City)
-	}
-	if payload.Phone != nil {
-		updates["phone"] = strings.TrimSpace(*payload.Phone)
-	}
-	updates["updatedAt"] = time.Now()
-
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	err = a.Store.Users.FindOneAndUpdate(ctx, bson.M{"_id": userID}, bson.M{"$set": updates}, options.FindOneAndUpdate().SetReturnDocument(options.After).SetProjection(bson.M{"password": 0})).Decode(&user)
+	if a.UserUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "User usecase not configured"})
+		return
+	}
+
+	u, err := a.UserUC.UpdateProfile(ctx, authUser.ID, userUC.ProfilePatch{
+		Name:  payload.Name,
+		City:  payload.City,
+		Phone: payload.Phone,
+	})
 	if err != nil {
-		if err == mongo.ErrNoDocuments {
+		if err == errs.ErrNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"message": "User not found"})
 			return
 		}
@@ -143,12 +166,12 @@ func (a *App) handleUpdateUserProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"user": gin.H{
-			"id":    user.ID.Hex(),
-			"name":  user.Name,
-			"email": user.Email,
-			"role":  user.Role,
-			"city":  user.City,
-			"phone": user.Phone,
+			"id":    u.ID,
+			"name":  u.Name,
+			"email": u.Email,
+			"role":  string(u.Role),
+			"city":  u.City,
+			"phone": u.Phone,
 		},
 	})
 }

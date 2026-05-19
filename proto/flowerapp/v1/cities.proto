@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+import "google/protobuf/timestamp.proto";
+
+service CityService {
+  rpc Create(CityCreateRequest) returns (City);
+  rpc List(CityListRequest) returns (CityListResponse);
+}
+
+message City {
+  string id = 1;
+  string name = 2;
+  google.protobuf.Timestamp created_at = 3;
+  google.protobuf.Timestamp updated_at = 4;
+}
+
+message CityCreateRequest {
+  string name = 1;
+}
+
+message CityListRequest {
+  string sort = 1;
+}
+
+message CityListResponse {
+  repeated City cities = 1;
+}
+

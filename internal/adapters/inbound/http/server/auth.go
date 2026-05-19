@@ -3,14 +3,10 @@ package server
 import (
 	"net/http"
 	"strings"
-	"time"
 
-	"FlowerApplication/pkg/server/models"
+	authUC "FlowerApplication/internal/usecase/auth"
+	"FlowerApplication/internal/usecase/errs"
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
-	"golang.org/x/crypto/bcrypt"
 )
 
 type registerRequest struct {
@@ -40,74 +36,48 @@ func (a *App) handleAuthRegister(c *gin.Context) {
 		return
 	}
 
-	payload.Email = strings.TrimSpace(payload.Email)
-	payload.Name = strings.TrimSpace(payload.Name)
-	if payload.Name == "" || payload.Email == "" || payload.Password == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Validation error"})
-		return
-	}
-
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var existing models.User
-	err := a.Store.Users.FindOne(ctx, bson.M{"email": payload.Email}).Decode(&existing)
-	if err == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "User already exists"})
-		return
-	}
-	if err != nil && err != mongo.ErrNoDocuments {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+	if a.AuthUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Auth usecase not configured"})
 		return
 	}
 
-	hashed, err := bcrypt.GenerateFromPassword([]byte(payload.Password), 10)
+	out, err := a.AuthUC.Register(ctx, authUC.RegisterInput{
+		Name:     payload.Name,
+		Email:    payload.Email,
+		Password: payload.Password,
+		City:     payload.City,
+		Role:     payload.Role,
+		Phone:    payload.Phone,
+		ShopName: payload.ShopName,
+	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to hash password"})
+		switch err {
+		case errs.ErrValidation:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Validation error"})
+		case errs.ErrAlreadyExists:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "User already exists"})
+		case errs.ErrHashFailed:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to hash password"})
+		default:
+			// Сохраняем старое поведение: ошибки Mongo/другие пробрасывались как err.Error()
+			c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		}
 		return
-	}
-
-	role := strings.TrimSpace(payload.Role)
-	if role == "" {
-		role = "user"
-	}
-
-	user := models.User{
-		Name:         payload.Name,
-		Email:        payload.Email,
-		Password:     string(hashed),
-		Role:         role,
-		City:         strings.TrimSpace(payload.City),
-		Phone:        strings.TrimSpace(payload.Phone),
-		ShopName:     strings.TrimSpace(payload.ShopName),
-		Status:       "active",
-		CreatedAt:    time.Now(),
-		UpdatedAt:    time.Now(),
-		Rating:       0,
-		TotalReviews: 0,
-	}
-
-	result, err := a.Store.Users.InsertOne(ctx, user)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	userID := ""
-	if oid, ok := result.InsertedID.(interface{ Hex() string }); ok {
-		userID = oid.Hex()
 	}
 
 	c.JSON(http.StatusCreated, gin.H{
 		"message": "User registered successfully",
 		"user": gin.H{
-			"id":       userID,
-			"name":     user.Name,
-			"email":    user.Email,
-			"role":     user.Role,
-			"city":     user.City,
-			"phone":    user.Phone,
-			"shopName": user.ShopName,
+			"id":       out.ID,
+			"name":     out.Name,
+			"email":    out.Email,
+			"role":     out.Role,
+			"city":     out.City,
+			"phone":    out.Phone,
+			"shopName": out.ShopName,
 		},
 	})
 }
@@ -129,45 +99,39 @@ func (a *App) handleAuthLogin(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	err := a.Store.Users.FindOne(ctx, bson.M{"email": payload.Email}).Decode(&user)
+	if a.AuthUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Auth usecase not configured"})
+		return
+	}
+
+	out, err := a.AuthUC.Login(ctx, authUC.LoginInput{
+		Email:    payload.Email,
+		Password: payload.Password,
+	})
 	if err != nil {
-		if err == mongo.ErrNoDocuments {
+		switch err {
+		case errs.ErrValidation:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid credentials"})
+		case errs.ErrNotFound:
 			c.JSON(http.StatusNotFound, gin.H{"message": "User not found"})
-			return
+		case errs.ErrUnauthorized:
+			c.JSON(http.StatusUnauthorized, gin.H{"message": "Wrong password"})
+		case errs.ErrTokenIssueFailed:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to sign token"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	if bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(payload.Password)) != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"message": "Wrong password"})
-		return
-	}
-
-	claims := authClaims{
-		ID:   user.ID.Hex(),
-		Role: user.Role,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)),
-		},
-	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	tokenString, err := token.SignedString(a.JWTSecret)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to sign token"})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"token": tokenString,
+		"token": out.Token,
 		"user": gin.H{
-			"id":    user.ID.Hex(),
-			"name":  user.Name,
-			"email": user.Email,
-			"role":  user.Role,
-			"city":  user.City,
+			"id":    out.User.ID,
+			"name":  out.User.Name,
+			"email": out.User.Email,
+			"role":  out.User.Role,
+			"city":  out.User.City,
 		},
 	})
 }
@@ -188,31 +152,26 @@ func (a *App) handleResetPassword(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var user models.User
-	err := a.Store.Users.FindOne(ctx, bson.M{"email": payload.Email}).Decode(&user)
-	if err != nil {
-		if err == mongo.ErrNoDocuments {
-			c.JSON(http.StatusNotFound, gin.H{"message": "User not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+	if a.AuthUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Auth usecase not configured"})
 		return
 	}
 
-	hashed, err := bcrypt.GenerateFromPassword([]byte(payload.NewPassword), 10)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to hash password"})
-		return
-	}
-
-	_, err = a.Store.Users.UpdateByID(ctx, user.ID, bson.M{
-		"$set": bson.M{
-			"password":  string(hashed),
-			"updatedAt": time.Now(),
-		},
+	err := a.AuthUC.ResetPassword(ctx, authUC.ResetPasswordInput{
+		Email:       payload.Email,
+		NewPassword: payload.NewPassword,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		switch err {
+		case errs.ErrValidation:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Email and new password are required"})
+		case errs.ErrNotFound:
+			c.JSON(http.StatusNotFound, gin.H{"message": "User not found"})
+		case errs.ErrHashFailed:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to hash password"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		}
 		return
 	}
 

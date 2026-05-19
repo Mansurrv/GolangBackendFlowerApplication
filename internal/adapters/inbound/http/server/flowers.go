@@ -6,13 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"FlowerApplication/pkg/server/models"
-	"FlowerApplication/pkg/server/utils"
+	"FlowerApplication/internal/domain"
+	"FlowerApplication/internal/usecase/errs"
+	"FlowerApplication/internal/usecase/flower"
+	"FlowerApplication/internal/adapters/inbound/http/server/models"
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 type flowerInput struct {
@@ -80,16 +79,35 @@ func (a *App) handleCreateFlower(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	result, err := a.Store.Flowers.InsertOne(ctx, flower)
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
+	}
+
+	created, err := a.FlowerUC.Create(ctx, domain.Flower{
+		Name:        flower.Name,
+		Price:       flower.Price,
+		Description: flower.Description,
+		ImageURL:    flower.ImageURL,
+		Available:   flower.Available,
+		CategoryID:  payload.CategoryID,
+		FloristID:   payload.FloristID,
+		City:        flower.City,
+		CreatedAt:   flower.CreatedAt,
+		UpdatedAt:   flower.UpdatedAt,
+	})
 	if err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Validation error"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if oid, ok := result.InsertedID.(primitive.ObjectID); ok {
+	if oid, err := primitive.ObjectIDFromHex(created.ID); err == nil {
 		flower.ID = oid
 	}
-
 	c.JSON(http.StatusCreated, flower)
 }
 
@@ -97,76 +115,68 @@ func (a *App) handleListFlowers(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	filter := bson.M{}
 	q := strings.TrimSpace(c.Query("q"))
-	if q != "" {
-		filter["$or"] = []bson.M{
-			{"name": bson.M{"$regex": q, "$options": "i"}},
-			{"description": bson.M{"$regex": q, "$options": "i"}},
-		}
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
 	}
 
 	if categoryRaw := strings.TrimSpace(c.Query("categoryId")); categoryRaw != "" {
-		id, err := primitive.ObjectIDFromHex(categoryRaw)
-		if err != nil {
+		if _, err := primitive.ObjectIDFromHex(categoryRaw); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid categoryId"})
 			return
 		}
-		filter["categoryId"] = id
 	}
 
 	if floristRaw := strings.TrimSpace(c.Query("floristId")); floristRaw != "" {
-		id, err := primitive.ObjectIDFromHex(floristRaw)
-		if err != nil {
+		if _, err := primitive.ObjectIDFromHex(floristRaw); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid floristId"})
 			return
 		}
-		filter["floristId"] = id
 	}
 
-	if city := strings.TrimSpace(c.Query("city")); city != "" {
-		filter["city"] = city
-	}
-
+	var availablePtr *bool
 	if availableRaw := c.Query("available"); availableRaw != "" {
 		available := strings.ToLower(availableRaw) == "true"
-		filter["available"] = available
+		availablePtr = &available
 	}
 
 	minPrice := strings.TrimSpace(c.Query("minPrice"))
 	maxPrice := strings.TrimSpace(c.Query("maxPrice"))
-	if minPrice != "" || maxPrice != "" {
-		priceFilter := bson.M{}
-		if minPrice != "" {
-			if value, err := strconv.ParseFloat(minPrice, 64); err == nil {
-				priceFilter["$gte"] = value
-			}
+	var minPricePtr *float64
+	var maxPricePtr *float64
+	if minPrice != "" {
+		if value, err := strconv.ParseFloat(minPrice, 64); err == nil {
+			minPricePtr = &value
 		}
-		if maxPrice != "" {
-			if value, err := strconv.ParseFloat(maxPrice, 64); err == nil {
-				priceFilter["$lte"] = value
-			}
-		}
-		if len(priceFilter) > 0 {
-			filter["price"] = priceFilter
+	}
+	if maxPrice != "" {
+		if value, err := strconv.ParseFloat(maxPrice, 64); err == nil {
+			maxPricePtr = &value
 		}
 	}
 
-	findOptions := utils.BuildFindOptions(c, "-createdAt")
-	cursor, err := a.Store.Flowers.Find(ctx, filter, findOptions)
+	out, err := a.FlowerUC.List(ctx, flower.ListQuery{
+		Q:          q,
+		CategoryID: strings.TrimSpace(c.Query("categoryId")),
+		FloristID:  strings.TrimSpace(c.Query("floristId")),
+		City:       strings.TrimSpace(c.Query("city")),
+		Available:  availablePtr,
+		MinPrice:   minPricePtr,
+		MaxPrice:   maxPricePtr,
+		Sort:       strings.TrimSpace(c.Query("sort")),
+		Fields:     strings.TrimSpace(c.Query("fields")),
+	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-	defer cursor.Close(ctx)
-
-	var flowers []models.Flower
-	if err := cursor.All(ctx, &flowers); err != nil {
+		if err == errs.ErrValidation {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Validation error"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
 
-	populated, err := a.populateFlowers(ctx, flowers, flowerPopulateOptions{Category: true, Florist: true})
+	populated, err := a.FlowerUC.PopulateForAPI(ctx, out, true, true)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
@@ -179,62 +189,46 @@ func (a *App) handleAdvancedFlowerSearch(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	filter := bson.M{}
-	q := strings.TrimSpace(c.Query("q"))
-	if q != "" {
-		filter["$or"] = []bson.M{
-			{"name": bson.M{"$regex": q, "$options": "i"}},
-			{"description": bson.M{"$regex": q, "$options": "i"}},
-		}
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
 	}
 
-	if categoryName := strings.TrimSpace(c.Query("category")); categoryName != "" {
-		var category models.Category
-		err := a.Store.Categories.FindOne(ctx, bson.M{
-			"name": bson.M{"$regex": primitive.Regex{Pattern: "^" + categoryName + "$", Options: "i"}},
-		}).Decode(&category)
-		if err == nil {
-			filter["categoryId"] = category.ID
-		}
-	}
+	q := strings.TrimSpace(c.Query("q"))
 
 	minPrice := strings.TrimSpace(c.Query("minPrice"))
 	maxPrice := strings.TrimSpace(c.Query("maxPrice"))
-	if minPrice != "" || maxPrice != "" {
-		priceFilter := bson.M{}
-		if minPrice != "" {
-			if value, err := strconv.ParseFloat(minPrice, 64); err == nil {
-				priceFilter["$gte"] = value
-			}
+	var minPricePtr *float64
+	var maxPricePtr *float64
+	if minPrice != "" {
+		if value, err := strconv.ParseFloat(minPrice, 64); err == nil {
+			minPricePtr = &value
 		}
-		if maxPrice != "" {
-			if value, err := strconv.ParseFloat(maxPrice, 64); err == nil {
-				priceFilter["$lte"] = value
-			}
-		}
-		if len(priceFilter) > 0 {
-			filter["price"] = priceFilter
+	}
+	if maxPrice != "" {
+		if value, err := strconv.ParseFloat(maxPrice, 64); err == nil {
+			maxPricePtr = &value
 		}
 	}
 
+	var availablePtr *bool
 	if availableRaw := c.Query("available"); availableRaw != "" {
-		filter["available"] = strings.ToLower(availableRaw) == "true"
+		available := strings.ToLower(availableRaw) == "true"
+		availablePtr = &available
 	}
 
-	cursor, err := a.Store.Flowers.Find(ctx, filter)
+	out, err := a.FlowerUC.AdvancedSearch(ctx, flower.AdvancedSearchQuery{
+		Q:         q,
+		Category:  strings.TrimSpace(c.Query("category")),
+		Available: availablePtr,
+		MinPrice:  minPricePtr,
+		MaxPrice:  maxPricePtr,
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var flowers []models.Flower
-	if err := cursor.All(ctx, &flowers); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	populated, err := a.populateFlowers(ctx, flowers, flowerPopulateOptions{Category: true, Florist: true})
+	populated, err := a.FlowerUC.PopulateForAPI(ctx, out, true, true)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
@@ -251,21 +245,17 @@ func (a *App) handlePopularFlowers(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	findOptions := options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(10)
-	cursor, err := a.Store.Flowers.Find(ctx, bson.M{"available": true}, findOptions)
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
+	}
+
+	out, err := a.FlowerUC.Popular(ctx, 10)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var flowers []models.Flower
-	if err := cursor.All(ctx, &flowers); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	populated, err := a.populateFlowers(ctx, flowers, flowerPopulateOptions{Category: true, Florist: true})
+	populated, err := a.FlowerUC.PopulateForAPI(ctx, out, true, true)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
@@ -292,27 +282,17 @@ func (a *App) handleFlowerSearch(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	filter := bson.M{
-		"$or": []bson.M{
-			{"name": bson.M{"$regex": q, "$options": "i"}},
-			{"description": bson.M{"$regex": q, "$options": "i"}},
-		},
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
 	}
 
-	cursor, err := a.Store.Flowers.Find(ctx, filter)
+	out, err := a.FlowerUC.Search(ctx, flower.SearchQuery{Q: q})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var flowers []models.Flower
-	if err := cursor.All(ctx, &flowers); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	populated, err := a.populateFlowers(ctx, flowers, flowerPopulateOptions{Category: true, Florist: true})
+	populated, err := a.FlowerUC.PopulateForAPI(ctx, out, true, true)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
@@ -326,8 +306,8 @@ func (a *App) handleFlowerSearch(c *gin.Context) {
 }
 
 func (a *App) handleFlowersByCategory(c *gin.Context) {
-	id, err := primitive.ObjectIDFromHex(c.Param("categoryId"))
-	if err != nil {
+	categoryID := strings.TrimSpace(c.Param("categoryId"))
+	if _, err := primitive.ObjectIDFromHex(categoryID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -335,22 +315,20 @@ func (a *App) handleFlowersByCategory(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	filter := bson.M{"categoryId": id}
-	findOptions := utils.BuildFindOptions(c, "-createdAt")
-	cursor, err := a.Store.Flowers.Find(ctx, filter, findOptions)
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
+	}
+
+	out, err := a.FlowerUC.ByCategory(ctx, categoryID, flower.ListQuery{
+		Sort:   strings.TrimSpace(c.Query("sort")),
+		Fields: strings.TrimSpace(c.Query("fields")),
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var flowers []models.Flower
-	if err := cursor.All(ctx, &flowers); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	populated, err := a.populateFlowers(ctx, flowers, flowerPopulateOptions{Category: false, Florist: false})
+	populated, err := a.FlowerUC.PopulateForAPI(ctx, out, false, false)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
@@ -364,22 +342,20 @@ func (a *App) handleFlowersByCity(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	filter := bson.M{"city": city}
-	findOptions := utils.BuildFindOptions(c, "-createdAt")
-	cursor, err := a.Store.Flowers.Find(ctx, filter, findOptions)
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
+	}
+
+	out, err := a.FlowerUC.ByCity(ctx, city, flower.ListQuery{
+		Sort:   strings.TrimSpace(c.Query("sort")),
+		Fields: strings.TrimSpace(c.Query("fields")),
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	defer cursor.Close(ctx)
-
-	var flowers []models.Flower
-	if err := cursor.All(ctx, &flowers); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
-		return
-	}
-
-	populated, err := a.populateFlowers(ctx, flowers, flowerPopulateOptions{Category: false, Florist: false})
+	populated, err := a.FlowerUC.PopulateForAPI(ctx, out, false, false)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
@@ -389,8 +365,8 @@ func (a *App) handleFlowersByCity(c *gin.Context) {
 }
 
 func (a *App) handleUpdateFlower(c *gin.Context) {
-	id, err := primitive.ObjectIDFromHex(c.Param("id"))
-	if err != nil {
+	id := strings.TrimSpace(c.Param("id"))
+	if _, err := primitive.ObjectIDFromHex(id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -401,51 +377,104 @@ func (a *App) handleUpdateFlower(c *gin.Context) {
 		return
 	}
 
-	if categoryRaw, ok := payload["categoryId"].(string); ok && categoryRaw != "" {
-		categoryID, err := primitive.ObjectIDFromHex(categoryRaw)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid categoryId"})
-			return
+	var patch flower.UpdatePatch
+
+	if categoryRaw, ok := payload["categoryId"].(string); ok {
+		categoryRaw = strings.TrimSpace(categoryRaw)
+		if categoryRaw != "" {
+			if _, err := primitive.ObjectIDFromHex(categoryRaw); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid categoryId"})
+				return
+			}
 		}
-		payload["categoryId"] = categoryID
+		patch.CategoryID = &categoryRaw
 	}
 
-	if floristRaw, ok := payload["floristId"].(string); ok && floristRaw != "" {
-		floristID, err := primitive.ObjectIDFromHex(floristRaw)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid floristId"})
-			return
+	if floristRaw, ok := payload["floristId"].(string); ok {
+		floristRaw = strings.TrimSpace(floristRaw)
+		if floristRaw != "" {
+			if _, err := primitive.ObjectIDFromHex(floristRaw); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid floristId"})
+				return
+			}
 		}
-		payload["floristId"] = floristID
+		patch.FloristID = &floristRaw
 	}
 
-	if imageAlt, ok := payload["imageUrl"].(string); ok && imageAlt != "" {
-		payload["image_url"] = imageAlt
-		delete(payload, "imageUrl")
+	if name, ok := payload["name"].(string); ok {
+		patch.Name = &name
+	}
+	if desc, ok := payload["description"].(string); ok {
+		patch.Description = &desc
+	}
+	if city, ok := payload["city"].(string); ok {
+		patch.City = &city
+	}
+	if price, ok := payload["price"].(float64); ok {
+		patch.Price = &price
+	}
+	if available, ok := payload["available"].(bool); ok {
+		patch.Available = &available
 	}
 
-	payload["updatedAt"] = time.Now()
+	if imageAlt, ok := payload["imageUrl"].(string); ok && strings.TrimSpace(imageAlt) != "" {
+		imageAlt = strings.TrimSpace(imageAlt)
+		patch.ImageURL = &imageAlt
+	} else if imageURL, ok := payload["image_url"].(string); ok {
+		imageURL = strings.TrimSpace(imageURL)
+		patch.ImageURL = &imageURL
+	}
 
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	var updated models.Flower
-	err = a.Store.Flowers.FindOneAndUpdate(ctx, bson.M{"_id": id}, bson.M{"$set": payload}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&updated)
-	if err != nil {
-		if err == mongo.ErrNoDocuments {
-			c.JSON(http.StatusNotFound, gin.H{"message": "Not found"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
 		return
 	}
+
+	updatedDomain, err := a.FlowerUC.Update(ctx, id, patch)
+	if err != nil {
+		switch err {
+		case errs.ErrNotFound:
+			c.JSON(http.StatusNotFound, gin.H{"message": "Not found"})
+		case errs.ErrValidation:
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
+		}
+		return
+	}
+
+	var updated models.Flower
+	if oid, err := primitive.ObjectIDFromHex(updatedDomain.ID); err == nil {
+		updated.ID = oid
+	}
+	updated.Name = updatedDomain.Name
+	updated.Price = updatedDomain.Price
+	updated.Description = updatedDomain.Description
+	updated.ImageURL = updatedDomain.ImageURL
+	updated.Available = updatedDomain.Available
+	if updatedDomain.CategoryID != "" {
+		if oid, err := primitive.ObjectIDFromHex(updatedDomain.CategoryID); err == nil {
+			updated.CategoryID = oid
+		}
+	}
+	if updatedDomain.FloristID != "" {
+		if oid, err := primitive.ObjectIDFromHex(updatedDomain.FloristID); err == nil {
+			updated.FloristID = oid
+		}
+	}
+	updated.City = updatedDomain.City
+	updated.CreatedAt = updatedDomain.CreatedAt
+	updated.UpdatedAt = updatedDomain.UpdatedAt
 
 	c.JSON(http.StatusOK, updated)
 }
 
 func (a *App) handleDeleteFlower(c *gin.Context) {
-	id, err := primitive.ObjectIDFromHex(c.Param("id"))
-	if err != nil {
+	id := strings.TrimSpace(c.Param("id"))
+	if _, err := primitive.ObjectIDFromHex(id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid resource id"})
 		return
 	}
@@ -453,11 +482,26 @@ func (a *App) handleDeleteFlower(c *gin.Context) {
 	ctx, cancel := withTimeout(c.Request.Context())
 	defer cancel()
 
-	_, err = a.Store.Flowers.DeleteOne(ctx, bson.M{"_id": id})
-	if err != nil {
+	if a.FlowerUC == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Flower usecase not configured"})
+		return
+	}
+
+	if err := a.FlowerUC.Delete(ctx, id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Flower deleted"})
 }
+
+// legacy implementation removed below
+/*
+	if categoryRaw, ok := payload["categoryId"].(string); ok && categoryRaw != "" {
+		categoryID, err := primitive.ObjectIDFromHex(categoryRaw)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid categoryId"})
+			return
+		}
+	}
+*/

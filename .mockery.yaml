@@ -1,0 +1,34 @@
+with-expecter: true
+resolve-type-alias: false
+disable-version-string: true
+issue-845-fix: true
+packages:
+  FlowerApplication/internal/usecase/auth:
+    config:
+      dir: internal/usecase/auth/mocks
+      outpkg: mocks
+      filename: "{{.InterfaceName}}.go"
+    interfaces:
+      UserRepository:
+      PasswordHasher:
+      TokenIssuer:
+      Clock:
+  FlowerApplication/internal/usecase/flower:
+    config:
+      dir: internal/usecase/flower/mocks
+      outpkg: mocks
+      filename: "{{.InterfaceName}}.go"
+    interfaces:
+      Repository:
+      CategoryLookup:
+      UserLiteLookup:
+  FlowerApplication/internal/usecase/order:
+    config:
+      dir: internal/usecase/order/mocks
+      outpkg: mocks
+      filename: "{{.InterfaceName}}.go"
+    interfaces:
+      Repository:
+      UserLiteLookup:
+      FlowerFloristLookup:
+      Clock:

@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package flowerapp.v1;
+
+option go_package = "FlowerApplication/pkg/pb/flowerapp/v1;flowerappv1";
+
+service AuthService {
+  rpc Register(AuthRegisterRequest) returns (AuthRegisterResponse);
+  rpc Login(AuthLoginRequest) returns (AuthLoginResponse);
+  rpc ResetPassword(AuthResetPasswordRequest) returns (AuthResetPasswordResponse);
+}
+
+message AuthRegisterRequest {
+  string name = 1;
+  string email = 2;
+  string password = 3;
+  string city = 4;
+  string role = 5;
+  string phone = 6;
+  string shop_name = 7;
+}
+
+message AuthRegisterResponse {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+  string role = 4;
+  string city = 5;
+  string phone = 6;
+  string shop_name = 7;
+}
+
+message AuthLoginRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message AuthLoginResponse {
+  string token = 1;
+  string id = 2;
+  string name = 3;
+  string email = 4;
+  string role = 5;
+  string city = 6;
+}
+
+message AuthResetPasswordRequest {
+  string email = 1;
+  string new_password = 2;
+}
+
+message AuthResetPasswordResponse {
+  string message = 1;
+}
+
